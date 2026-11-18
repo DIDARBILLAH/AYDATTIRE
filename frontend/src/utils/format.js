@@ -24,25 +24,38 @@ export const fmtDateLong = (iso) =>
   fmtDate(iso, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
 
 // ---------- Jadwal sewa otomatis (Date Range Locking) ----------
-// Dalam kota: H-1 ambil, H pakai, H+1 kembali, H+2 laundry.
-// Luar kota : H-2 diterima, H-1 transit/cadangan, H acara, H+1 cadangan, H+2 kirim balik, H+3 laundry.
-export function buildSchedule(type, eventDate) {
+// Dalam kota: H-1 ambil, H pakai (+ extraDays), H+1+extra kembali, H+2+extra laundry.
+// Luar kota : H-2 diterima, H-1 transit/cadangan, H acara (+ extraDays), H+1+extra cadangan, H+2+extra kirim balik, H+3+extra laundry.
+export function buildSchedule(type, eventDate, extraDays = 0) {
   if (!eventDate) return [];
+  const extra = Math.max(0, Math.min(7, Number(extraDays) || 0));
+  const extraItems = [];
+  for (let i = 1; i <= extra; i++) {
+    extraItems.push({
+      date: addDays(eventDate, i),
+      role: "range",
+      label: `Extra Day +${i}`,
+      note: "Tambahan durasi sewa",
+    });
+  }
+
   if (type === "luar_kota") {
     return [
       { date: addDays(eventDate, -2), role: "ambil",   label: "Diterima",    note: "Paket tiba (estimasi resi)" },
       { date: addDays(eventDate, -1), role: "range",   label: "Persiapan",   note: "Coba & siapkan busana" },
       { date: eventDate,              role: "pakai",   label: "Hari Acara",  note: "Hari pemakaian" },
-      { date: addDays(eventDate, 1),  role: "range",   label: "Cadangan",    note: "Kemas busana" },
-      { date: addDays(eventDate, 2),  role: "kembali", label: "Kirim Balik", note: "Batas upload resi balik" },
-      { date: addDays(eventDate, 3),  role: "laundry", label: "Laundry",     note: "Dry clean & inspeksi" },
+      ...extraItems,
+      { date: addDays(eventDate, 1 + extra), role: "range",   label: "Cadangan",    note: "Kemas busana" },
+      { date: addDays(eventDate, 2 + extra), role: "kembali", label: "Kirim Balik", note: "Batas upload resi balik" },
+      { date: addDays(eventDate, 3 + extra), role: "laundry", label: "Laundry",     note: "Dry clean & inspeksi" },
     ];
   }
   return [
     { date: addDays(eventDate, -1), role: "ambil",   label: "Pengambilan",  note: "10.00 – 17.00 WIB" },
     { date: eventDate,              role: "pakai",   label: "Hari Acara",   note: "Hari pemakaian" },
-    { date: addDays(eventDate, 1),  role: "kembali", label: "Pengembalian", note: "Maks. 18.00 WIB" },
-    { date: addDays(eventDate, 2),  role: "laundry", label: "Laundry",      note: "Dry clean & inspeksi" },
+    ...extraItems,
+    { date: addDays(eventDate, 1 + extra), role: "kembali", label: "Pengembalian", note: "Maks. 18.00 WIB" },
+    { date: addDays(eventDate, 2 + extra), role: "laundry", label: "Laundry",      note: "Dry clean & inspeksi" },
   ];
 }
 
@@ -58,8 +71,9 @@ export function isBookedDate(productId, iso, bookedMap = null) {
 }
 
 // Cek apakah tanggal acara bisa dipilih untuk produk & jenis sewa tertentu
-export function checkEventDate(productIds, type, eventDate, bookedMap = null) {
-  const sched = buildSchedule(type, eventDate);
+export function checkEventDate(productIds, type, eventDate, bookedMap = null, extraDays = 0) {
+  const sched = buildSchedule(type, eventDate, extraDays);
+  if (!sched.length) return { ok: false, reason: "past" };
   const first = sched[0].date;
   const minStart = addDays(todayISO(), type === "luar_kota" ? 3 : 1);
   if (first < minStart) return { ok: false, reason: "past" };

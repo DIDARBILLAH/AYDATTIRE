@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useStore } from "../context/StoreContext";
 import { getProduct, PRODUCTS, RENTAL_TYPES } from "../data/products";
@@ -20,17 +20,45 @@ const ANGLES = [
 export default function ProductDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { state, products, getProductById, addToCart, isFav, toggleFav } = useStore();
+  const {
+    state,
+    products,
+    getProductById,
+    addToCart,
+    isFav,
+    toggleFav,
+    rentalScheduleFilter,
+    setRentalScheduleFilter,
+    isProductConflictOnSchedule,
+    openScheduleModal,
+  } = useStore();
   const p = getProductById(id);
   const cartSched = state.cart.schedule;
 
   const [angle, setAngle] = useState(0);
   const [size, setSize] = useState("");
-  const [type, setType] = useState(cartSched?.type || "dalam_kota");
-  const [eventDate, setEventDate] = useState(cartSched?.eventDate || "");
+  const [type, setType] = useState(
+    rentalScheduleFilter?.type || cartSched?.type || "dalam_kota"
+  );
+  const [eventDate, setEventDate] = useState(
+    rentalScheduleFilter?.eventDate || cartSched?.eventDate || ""
+  );
+  const [extraDays, setExtraDays] = useState(
+    rentalScheduleFilter?.extraDays ?? cartSched?.extraDays ?? 0
+  );
   const [error, setError] = useState("");
   const [confirm, setConfirm] = useState(null); // "cart" | "now"
   const [toast, setToast] = useState("");
+
+  // Sinkronkan tanggal pakai & tipe pengiriman saat pelanggan mengubahnya lewat modal Cek Jadwal
+  useEffect(() => {
+    if (rentalScheduleFilter?.eventDate) {
+      setType(rentalScheduleFilter.type || "dalam_kota");
+      setEventDate(rentalScheduleFilter.eventDate);
+      setExtraDays(Number(rentalScheduleFilter.extraDays) || 0);
+      setError("");
+    }
+  }, [rentalScheduleFilter]);
 
   if (!p) return <NotFound />;
 
@@ -38,14 +66,27 @@ export default function ProductDetail() {
   const price = itemRentalPrice(p, type);
   const related = products.filter((x) => x.cat === p.cat && x.id !== p.id && !x.booked).slice(0, 4);
 
+  const hasDateConflict =
+    Boolean(eventDate) &&
+    isProductConflictOnSchedule(p.id, { eventDate, extraDays, type });
+
   const changeType = (k) => {
     setType(k);
-    setEventDate("");
     setError("");
+    if (eventDate) {
+      setRentalScheduleFilter({ eventDate, extraDays, type: k });
+    }
+  };
+
+  const handleDateChange = (d) => {
+    setEventDate(d);
+    setError("");
+    setRentalScheduleFilter({ eventDate: d, extraDays, type });
   };
 
   const validate = () => {
     if (p.booked) return "Busana ini sedang penuh dipesan.";
+    if (hasDateConflict) return "Busana ini tidak tersedia di tanggal yang dipilih. Silakan pilih tanggal lain.";
     if (!size) return "Pilih ukuran terlebih dahulu.";
     if (!eventDate) return "Pilih tanggal acara di kalender.";
     return "";
@@ -57,7 +98,8 @@ export default function ProductDetail() {
     (cartSched.type !== type || cartSched.eventDate !== eventDate);
 
   const commit = (mode) => {
-    addToCart(p.id, size, { type, eventDate });
+    setRentalScheduleFilter({ eventDate, extraDays, type });
+    addToCart(p.id, size, { type, eventDate, extraDays });
     setConfirm(null);
     if (mode === "now") navigate("/checkout");
     else {
@@ -90,7 +132,9 @@ export default function ProductDetail() {
           <div className="pd-main">
             <img src={p.img} alt={`${p.name} — ${ANGLES[angle].label}`}
               style={{ objectPosition: ANGLES[angle].pos, transform: `scale(${ANGLES[angle].zoom})` }} />
-            <span className={`p-tag ${p.booked ? "booked" : ""}`}>{p.tag}</span>
+            <span className={`p-tag ${p.booked || hasDateConflict ? "booked date-conflict" : ""}`}>
+              {hasDateConflict ? "Tidak Tersedia di Tanggal Ini" : p.tag}
+            </span>
             <button className={`p-fav ${fav ? "on" : ""}`} aria-pressed={fav} aria-label="Favorit" onClick={() => toggleFav(p.id)}><HeartIcon /></button>
           </div>
           <div className="pd-thumbs">
@@ -108,9 +152,19 @@ export default function ProductDetail() {
           <h1 className="pd-title">{p.name}</h1>
           <div className="pd-price">
             <strong>{rupiah(price)}</strong>
-            <span>/ {t.days} hari · {t.label}</span>
+            <span>/ {t.days + extraDays} hari · {t.label}{extraDays > 0 ? ` (+${extraDays} hari extra)` : ""}</span>
           </div>
           <p className="pd-dep">Deposit jaminan {rupiah(p.deposit)} <small>(dikembalikan setelah inspeksi)</small></p>
+
+          {hasDateConflict && (
+            <div className="hint warn" style={{ marginBottom: 20 }}>
+              <strong>Tidak Tersedia di Tanggal Ini</strong> — Busana ini sedang disewa/dibooking pada jadwal{" "}
+              <strong>{fmtDateLong(eventDate)}</strong>. Silakan pilih tanggal lain di kalender bawah atau{" "}
+              <button type="button" className="link-btn" onClick={openScheduleModal} style={{ textDecoration: "underline" }}>
+                Ubah Jadwal Sewa
+              </button>.
+            </div>
+          )}
 
           <dl className="pd-specs">
             <div className="pd-specs-full"><dt>Bahan</dt><dd>{p.bahan}</dd></div>
@@ -151,11 +205,14 @@ export default function ProductDetail() {
 
               <div className="pd-block">
                 <h4 className="pd-label">3. Tanggal Acara <small>— klik 1 tanggal, jadwal terisi otomatis</small></h4>
-                <RentalCalendar productIds={[p.id]} type={type} value={eventDate} onChange={(d) => { setEventDate(d); setError(""); }} />
+                <RentalCalendar productIds={[p.id]} type={type} extraDays={extraDays} value={eventDate} onChange={handleDateChange} />
                 {eventDate && (
                   <div className="pd-sched">
-                    <p className="pd-sched-title">Hari acara: <strong>{fmtDateLong(eventDate)}</strong></p>
-                    <ScheduleTimeline type={type} eventDate={eventDate} compact />
+                    <p className="pd-sched-title">
+                      Hari acara: <strong>{fmtDateLong(eventDate)}</strong>
+                      {extraDays > 0 && <span> · +{extraDays} Extra Days</span>}
+                    </p>
+                    <ScheduleTimeline type={type} eventDate={eventDate} extraDays={extraDays} compact />
                   </div>
                 )}
               </div>

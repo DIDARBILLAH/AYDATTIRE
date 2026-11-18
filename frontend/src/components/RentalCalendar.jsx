@@ -10,7 +10,7 @@ const DOW = ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"];
  * Klik 1 tanggal (hari acara) → otomatis menyorot rentang ambil/pakai/kembali + laundry.
  * Terintegrasi dengan jadwal terisi (bookedDatesByProduct) dari Supabase / StoreContext.
  */
-export default function RentalCalendar({ productIds, type, value, onChange }) {
+export default function RentalCalendar({ productIds, type, extraDays = 0, value, onChange }) {
   const { bookedDatesByProduct, loadingOrders } = useStore();
   const initial = value ? fromISO(value) : new Date();
   const [view, setView] = useState({ y: initial.getFullYear(), m: initial.getMonth() });
@@ -34,9 +34,9 @@ export default function RentalCalendar({ productIds, type, value, onChange }) {
   const roleMap = useMemo(() => {
     const target = hover || value;
     const map = {};
-    if (target) buildSchedule(type, target).forEach((s) => (map[s.date] = s.role));
+    if (target) buildSchedule(type, target, extraDays).forEach((s) => (map[s.date] = s.role));
     return map;
-  }, [hover, value, type]);
+  }, [hover, value, type, extraDays]);
 
   const shift = (n) => {
     setView((v) => {
@@ -46,7 +46,7 @@ export default function RentalCalendar({ productIds, type, value, onChange }) {
   };
 
   const pick = (iso) => {
-    const res = checkEventDate(productIds, type, iso, bookedDatesByProduct);
+    const res = checkEventDate(productIds, type, iso, bookedDatesByProduct, extraDays);
     if (!res.ok) {
       setMsg(
         res.reason === "booked" ? "Rentang tanggal ini bentrok dengan jadwal sewa lain. Pilih tanggal lain."
@@ -61,7 +61,7 @@ export default function RentalCalendar({ productIds, type, value, onChange }) {
   };
 
   const monthLabel = new Date(view.y, view.m, 1).toLocaleDateString("id-ID", { month: "long", year: "numeric" });
-  const hoverValid = hover ? checkEventDate(productIds, type, hover, bookedDatesByProduct).ok : true;
+  const hoverValid = hover ? checkEventDate(productIds, type, hover, bookedDatesByProduct, extraDays).ok : true;
 
   return (
     <div className="cal">

@@ -36,7 +36,8 @@ export default function Cart() {
   }
 
   const ids = cartItems.map((i) => i.product.id);
-  const valid = checkEventDate(ids, sched.type, sched.eventDate, bookedDatesByProduct);
+  const extraDays = Number(sched.extraDays) || 0;
+  const valid = checkEventDate(ids, sched.type, sched.eventDate, bookedDatesByProduct, extraDays);
   const totals = calcTotals({ items: cartItems, type: sched.type, security: "ktp", payment: "full" });
   const t = RENTAL_TYPES[sched.type];
 
@@ -58,7 +59,7 @@ export default function Cart() {
               <button className="link-btn" onClick={() => setEditDate((v) => !v)}>{editDate ? "Tutup" : "Ubah tanggal"}</button>
             </div>
             <p className="panel-sub">
-              <span className={`badge ${sched.type === "luar_kota" ? "badge-gold" : ""}`}>{t.label} · {t.days} hari</span>
+              <span className={`badge ${sched.type === "luar_kota" ? "badge-gold" : ""}`}>{t.label} · {t.days + extraDays} hari</span>
               &nbsp; Hari acara <strong>{fmtDateLong(sched.eventDate)}</strong>
             </p>
             {!valid.ok && (
@@ -73,10 +74,10 @@ export default function Cart() {
               </div>
             ) : null}
             {editDate && (
-              <RentalCalendar productIds={ids} type={sched.type} value={sched.eventDate}
+              <RentalCalendar productIds={ids} type={sched.type} extraDays={extraDays} value={sched.eventDate}
                 onChange={(d) => { setCartSchedule({ ...sched, eventDate: d }); setEditDate(false); }} />
             )}
-            <ScheduleTimeline type={sched.type} eventDate={sched.eventDate} compact />
+            <ScheduleTimeline type={sched.type} eventDate={sched.eventDate} extraDays={extraDays} compact />
           </div>
 
           <div className="panel">

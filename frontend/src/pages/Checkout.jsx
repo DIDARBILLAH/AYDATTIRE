@@ -45,8 +45,9 @@ export default function Checkout() {
   if (!cartItems.length || !sched) return <Navigate to="/keranjang" replace />;
 
   const security = isLuar ? "deposit" : f.security;
+  const extraDays = Number(sched.extraDays) || 0;
   const totals = calcTotals({ items: cartItems, type: sched.type, security, payment: f.payment });
-  const dateOk = checkEventDate(cartItems.map((i) => i.product.id), sched.type, sched.eventDate, bookedDatesByProduct).ok;
+  const dateOk = checkEventDate(cartItems.map((i) => i.product.id), sched.type, sched.eventDate, bookedDatesByProduct, extraDays).ok;
   const t = RENTAL_TYPES[sched.type];
 
   const validate = () => {
@@ -83,7 +84,7 @@ export default function Checkout() {
         customer: { name: f.name.trim(), wa: f.wa.trim(), email: f.email.trim(), address: f.address.trim(), city: f.city.trim(), zip: f.zip, note: f.note.trim() },
         type: sched.type,
         eventDate: sched.eventDate,
-        schedule: buildSchedule(sched.type, sched.eventDate),
+        schedule: buildSchedule(sched.type, sched.eventDate, extraDays),
         items: cartItems.map(({ product: p, size, customSize }) => {
           const cs = { ...defaultCustomSize(p), ...(customSize || {}) };
           return {
@@ -313,8 +314,8 @@ export default function Checkout() {
               })}
             </ul>
             <div className="sum-sched">
-              <span className={`badge ${isLuar ? "badge-gold" : ""}`}>{t.label} · {t.days} hari</span>
-              <ScheduleTimeline type={sched.type} eventDate={sched.eventDate} compact />
+              <span className={`badge ${isLuar ? "badge-gold" : ""}`}>{t.label} · {t.days + extraDays} hari</span>
+              <ScheduleTimeline type={sched.type} eventDate={sched.eventDate} extraDays={extraDays} compact />
             </div>
             <dl className="sum-rows">
               <div><dt>Biaya sewa</dt><dd>{rupiah(totals.rental)}</dd></div>

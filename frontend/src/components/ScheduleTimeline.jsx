@@ -1,8 +1,8 @@
 import { buildSchedule, fmtDate } from "../utils/format";
 
 // Ringkasan jadwal sewa (Ambil → Pakai → Kembali → Laundry)
-export default function ScheduleTimeline({ type, eventDate, compact = false }) {
-  const sched = buildSchedule(type, eventDate).filter((s) => !compact || s.role !== "range");
+export default function ScheduleTimeline({ type, eventDate, extraDays = 0, compact = false }) {
+  const sched = buildSchedule(type, eventDate, extraDays).filter((s) => !compact || s.role !== "range");
   if (!sched.length) return null;
   return (
     <ol className={`sched-tl ${compact ? "compact" : ""}`}>

@@ -8,6 +8,27 @@ const KEY = "aydattire:v1";
 const PRODUCTS_KEY = "aydattire:products:v1";
 const CATEGORIES_KEY = "aydattire:categories:v1";
 const ADMIN_SESSION_KEY = "aydattire:admin:v1";
+export const SCHEDULE_FILTER_SESSION_KEY = "aydattire:schedule_filter:v1";
+export const SCHEDULE_MODAL_DISMISSED_KEY = "aydattire:schedule_modal_dismissed:v1";
+
+function loadSessionScheduleFilter() {
+  try {
+    const raw = sessionStorage.getItem(SCHEDULE_FILTER_SESSION_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.eventDate) {
+        return {
+          eventDate: String(parsed.eventDate),
+          extraDays: Math.max(0, Math.min(7, Number(parsed.extraDays) || 0)),
+          type: parsed.type === "luar_kota" ? "luar_kota" : "dalam_kota",
+        };
+      }
+    }
+  } catch {
+    // abaikan
+  }
+  return null;
+}
 
 export const DEFAULT_CATEGORIES = [
   {
@@ -103,10 +124,10 @@ function mapDbOrder(row) {
     customer: row.customer || {},
     type: row.type,
     eventDate: row.event_date,
-    tglAmbil: row.tgl_ambil,
-    tglPakai: row.tgl_pakai,
-    tglKembali: row.tgl_kembali,
-    tglSelesaiLaundry: row.tgl_selesai_laundry,
+    tglAmbil: row.tgl_ambil || schedule[0]?.date || row.event_date,
+    tglPakai: row.tgl_pakai || row.event_date,
+    tglKembali: row.tgl_kembali || schedule.find((s) => s.role === "kembali")?.date || row.event_date,
+    tglSelesaiLaundry: row.tgl_selesai_laundry || schedule[schedule.length - 1]?.date || row.event_date,
     schedule,
     items: (row.order_items || []).map((it) => ({
       id: it.id,
@@ -248,6 +269,71 @@ export function StoreProvider({ children }) {
   // Admin Auth state (Supabase Auth + Demo Fallback)
   const [adminUser, setAdminUser] = useState(loadLocalAdmin);
   const [authLoading, setAuthLoading] = useState(isSupabaseConfigured);
+
+  // Filter Jadwal Sewa Global (disimpan di sessionStorage agar tidak muncul terus-menerus di setiap refresh)
+  const [rentalScheduleFilter, setRentalScheduleFilterState] = useState(loadSessionScheduleFilter);
+  const [isScheduleModalOpen, setIsScheduleModalOpen] = useState(false);
+
+  const openScheduleModal = useCallback(() => {
+    setIsScheduleModalOpen(true);
+  }, []);
+
+  const closeScheduleModal = useCallback(() => {
+    setIsScheduleModalOpen(false);
+    try {
+      sessionStorage.setItem(SCHEDULE_MODAL_DISMISSED_KEY, "1");
+    } catch {
+      // abaikan
+    }
+  }, []);
+
+  const setRentalScheduleFilter = useCallback(
+    (filter) => {
+      if (!filter || !filter.eventDate) {
+        setRentalScheduleFilterState(null);
+        try {
+          sessionStorage.removeItem(SCHEDULE_FILTER_SESSION_KEY);
+        } catch {
+          // abaikan
+        }
+        return null;
+      }
+      const normalized = {
+        eventDate: String(filter.eventDate),
+        extraDays: Math.max(0, Math.min(7, Number(filter.extraDays) || 0)),
+        type: filter.type === "luar_kota" ? "luar_kota" : "dalam_kota",
+      };
+      setRentalScheduleFilterState(normalized);
+      try {
+        sessionStorage.setItem(SCHEDULE_FILTER_SESSION_KEY, JSON.stringify(normalized));
+        sessionStorage.setItem(SCHEDULE_MODAL_DISMISSED_KEY, "1");
+      } catch {
+        // abaikan
+      }
+      // Sinkronkan juga ke jadwal keranjang bila sudah ada item di keranjang
+      if (state.cart.items.length > 0) {
+        dispatch({
+          type: "cart/schedule",
+          schedule: {
+            type: normalized.type,
+            eventDate: normalized.eventDate,
+            extraDays: normalized.extraDays,
+          },
+        });
+      }
+      return normalized;
+    },
+    [state.cart.items.length]
+  );
+
+  const clearRentalScheduleFilter = useCallback(() => {
+    setRentalScheduleFilterState(null);
+    try {
+      sessionStorage.removeItem(SCHEDULE_FILTER_SESSION_KEY);
+    } catch {
+      // abaikan
+    }
+  }, []);
 
   useEffect(() => {
     localStorage.setItem(KEY, JSON.stringify(state));
@@ -431,7 +517,7 @@ export function StoreProvider({ children }) {
     const map = {};
     const now = Date.now();
     state.orders.forEach((o) => {
-      const isHoldActive = o.status === "pending" && o.expiresAt > now;
+      const isHoldActive = o.status === "pending" && (o.expiresAt > now || Boolean(o.proofUrl));
       const isConfirmed = ["paid", "active", "returned"].includes(o.status);
       if (!isHoldActive && !isConfirmed) return;
 
@@ -454,6 +540,34 @@ export function StoreProvider({ children }) {
     });
     return map;
   }, [state.orders]);
+
+  // Cek apakah sebuah produk bentrok dengan rentang jadwal (tgl_ambil s.d. tgl_selesai_laundry) pada tabel orders
+  const isProductConflictOnSchedule = useCallback(
+    (productId, customFilter = null) => {
+      const filter = customFilter || rentalScheduleFilter;
+      if (!filter || !filter.eventDate) return false;
+      const pid = Number(productId);
+      const bookedSet = bookedDatesByProduct[pid];
+      if (!bookedSet || bookedSet.size === 0) return false;
+
+      const sched = buildSchedule(
+        filter.type || "dalam_kota",
+        filter.eventDate,
+        filter.extraDays || 0
+      );
+      if (!sched.length) return false;
+
+      const start = sched[0].date;
+      const end = sched[sched.length - 1].date;
+      let cur = start;
+      while (cur <= end) {
+        if (bookedSet.has(cur)) return true;
+        cur = addDays(cur, 1);
+      }
+      return false;
+    },
+    [rentalScheduleFilter, bookedDatesByProduct]
+  );
 
   const api = useMemo(() => {
     const cartItems = state.cart.items
@@ -492,6 +606,13 @@ export function StoreProvider({ children }) {
       dbError,
       isSupabaseConfigured,
       bookedDatesByProduct,
+      rentalScheduleFilter,
+      isScheduleModalOpen,
+      openScheduleModal,
+      closeScheduleModal,
+      setRentalScheduleFilter,
+      clearRentalScheduleFilter,
+      isProductConflictOnSchedule,
       cartItems,
       cartCount: cartItems.length,
       getProductById: findProduct,
@@ -1145,6 +1266,13 @@ export function StoreProvider({ children }) {
     loadingOrders,
     dbError,
     bookedDatesByProduct,
+    rentalScheduleFilter,
+    isScheduleModalOpen,
+    openScheduleModal,
+    closeScheduleModal,
+    setRentalScheduleFilter,
+    clearRentalScheduleFilter,
+    isProductConflictOnSchedule,
     adminUser,
     authLoading,
     findProduct,

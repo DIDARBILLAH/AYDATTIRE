@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { useStore } from "../context/StoreContext";
+import { fmtDate } from "../utils/format";
 import { BagIcon, MenuIcon, SearchIcon, WaIcon } from "./Icons";
+import ScheduleCheckModal from "./ScheduleCheckModal";
 
 const NAV = [
   { to: "/", label: "Beranda", end: true },
@@ -11,8 +13,18 @@ const NAV = [
   { to: "/kontak", label: "Kontak" },
 ];
 
+function CalendarCheckIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="nav-sched-icon" aria-hidden="true">
+      <rect x="3" y="5" width="18" height="16" rx="2.5" />
+      <path d="M16 3v4M8 3v4M3 10h18" />
+      <path d="m9.5 15 2 2 3.5-4" />
+    </svg>
+  );
+}
+
 function Header() {
-  const { cartCount, state } = useStore();
+  const { cartCount, state, rentalScheduleFilter, openScheduleModal } = useStore();
   const [scrolled, setScrolled] = useState(false);
   const [open, setOpen] = useState(false);
   const { pathname } = useLocation();
@@ -25,6 +37,12 @@ function Header() {
   useEffect(() => {
     setOpen(false);
   }, [pathname]);
+
+  const scheduleSummary = rentalScheduleFilter?.eventDate
+    ? `${fmtDate(rentalScheduleFilter.eventDate, { day: "numeric", month: "short" })} · ${
+        rentalScheduleFilter.type === "luar_kota" ? "Luar Kota" : "Dalam Kota"
+      }${rentalScheduleFilter.extraDays > 0 ? ` (+${rentalScheduleFilter.extraDays}hr)` : ""}`
+    : "Cek Jadwal";
 
   return (
     <header className={`navbar ${scrolled ? "scrolled" : ""}`}>
@@ -41,6 +59,16 @@ function Header() {
           </NavLink>
         </nav>
         <div className="nav-actions">
+          <button
+            type="button"
+            className={`nav-sched-btn ${rentalScheduleFilter?.eventDate ? "active" : ""}`}
+            onClick={openScheduleModal}
+            title="Check Jadwal Sewa"
+            aria-label="Check Jadwal Sewa"
+          >
+            <CalendarCheckIcon />
+            <span>{scheduleSummary}</span>
+          </button>
           <Link to="/katalog" className="icon-btn hide-sm" aria-label="Cari"><SearchIcon /></Link>
           <Link to="/keranjang" className="icon-btn cart-btn" aria-label={`Keranjang (${cartCount})`}>
             <BagIcon />
@@ -104,6 +132,7 @@ export default function Layout() {
         <Outlet />
       </main>
       <Footer />
+      <ScheduleCheckModal />
     </>
   );
 }
