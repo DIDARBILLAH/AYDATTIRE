@@ -27,8 +27,8 @@ export default function ProductDetail() {
     addToCart,
     isFav,
     toggleFav,
-    rentalScheduleFilter,
-    setRentalScheduleFilter,
+    scheduleFilter,
+    setScheduleFilter,
     isProductConflictOnSchedule,
     openScheduleModal,
   } = useStore();
@@ -38,27 +38,27 @@ export default function ProductDetail() {
   const [angle, setAngle] = useState(0);
   const [size, setSize] = useState("");
   const [type, setType] = useState(
-    rentalScheduleFilter?.type || cartSched?.type || "dalam_kota"
+    scheduleFilter?.deliveryType || scheduleFilter?.type || cartSched?.type || "dalam_kota"
   );
   const [eventDate, setEventDate] = useState(
-    rentalScheduleFilter?.eventDate || cartSched?.eventDate || ""
+    scheduleFilter?.eventDate || cartSched?.eventDate || ""
   );
   const [extraDays, setExtraDays] = useState(
-    rentalScheduleFilter?.extraDays ?? cartSched?.extraDays ?? 0
+    scheduleFilter?.extraDays ?? cartSched?.extraDays ?? 0
   );
   const [error, setError] = useState("");
   const [confirm, setConfirm] = useState(null); // "cart" | "now"
   const [toast, setToast] = useState("");
 
-  // Sinkronkan tanggal pakai & tipe pengiriman saat pelanggan mengubahnya lewat modal Cek Jadwal
+  // Sinkronkan tanggal pakai, tipe pengiriman, & extra days saat pelanggan mengubahnya lewat modal Check Jadwal
   useEffect(() => {
-    if (rentalScheduleFilter?.eventDate) {
-      setType(rentalScheduleFilter.type || "dalam_kota");
-      setEventDate(rentalScheduleFilter.eventDate);
-      setExtraDays(Number(rentalScheduleFilter.extraDays) || 0);
+    if (scheduleFilter?.eventDate) {
+      setType(scheduleFilter.deliveryType || scheduleFilter.type || "dalam_kota");
+      setEventDate(scheduleFilter.eventDate);
+      setExtraDays(Number(scheduleFilter.extraDays) || 0);
       setError("");
     }
-  }, [rentalScheduleFilter]);
+  }, [scheduleFilter]);
 
   if (!p) return <NotFound />;
 
@@ -68,20 +68,29 @@ export default function ProductDetail() {
 
   const hasDateConflict =
     Boolean(eventDate) &&
-    isProductConflictOnSchedule(p.id, { eventDate, extraDays, type });
+    isProductConflictOnSchedule(p.id, { eventDate, extraDays, deliveryType: type });
 
   const changeType = (k) => {
     setType(k);
     setError("");
     if (eventDate) {
-      setRentalScheduleFilter({ eventDate, extraDays, type: k });
+      setScheduleFilter({ eventDate, extraDays, deliveryType: k });
+    }
+  };
+
+  const changeExtraDays = (delta) => {
+    const next = Math.max(0, Math.min(7, extraDays + delta));
+    setExtraDays(next);
+    setError("");
+    if (eventDate) {
+      setScheduleFilter({ eventDate, extraDays: next, deliveryType: type });
     }
   };
 
   const handleDateChange = (d) => {
     setEventDate(d);
     setError("");
-    setRentalScheduleFilter({ eventDate: d, extraDays, type });
+    setScheduleFilter({ eventDate: d, extraDays, deliveryType: type });
   };
 
   const validate = () => {
@@ -95,11 +104,13 @@ export default function ProductDetail() {
   const conflictsWithCart = () =>
     state.cart.items.length > 0 &&
     state.cart.items.some((i) => i.productId !== p.id) &&
-    (cartSched.type !== type || cartSched.eventDate !== eventDate);
+    (cartSched.type !== type ||
+      cartSched.eventDate !== eventDate ||
+      (Number(cartSched.extraDays) || 0) !== extraDays);
 
   const commit = (mode) => {
-    setRentalScheduleFilter({ eventDate, extraDays, type });
-    addToCart(p.id, size, { type, eventDate, extraDays });
+    setScheduleFilter({ eventDate, extraDays, deliveryType: type });
+    addToCart(p.id, size, { type, deliveryType: type, eventDate, extraDays });
     setConfirm(null);
     if (mode === "now") navigate("/checkout");
     else {
@@ -191,7 +202,7 @@ export default function ProductDetail() {
               </div>
 
               <div className="pd-block">
-                <h4 className="pd-label">2. Metode Sewa</h4>
+                <h4 className="pd-label">2. Metode Pengiriman &amp; Extra Days</h4>
                 <div className="type-cards">
                   {Object.values(RENTAL_TYPES).map((rt) => (
                     <button key={rt.key} className={`type-card ${type === rt.key ? "on" : ""}`} aria-pressed={type === rt.key} onClick={() => changeType(rt.key)}>
@@ -200,6 +211,33 @@ export default function ProductDetail() {
                       <small>{rupiah(itemRentalPrice(p, rt.key))}{rt.shipping ? ` + ongkir ${rupiah(rt.shipping)}` : ""}</small>
                     </button>
                   ))}
+                </div>
+                <div className="pd-extra-row">
+                  <span className="pd-extra-label">Durasi Extra Days:</span>
+                  <div className="sched-extra-row pd-extra-control">
+                    <div className="sched-extra-box">
+                      <button
+                        type="button"
+                        className="sched-step-btn"
+                        onClick={() => changeExtraDays(-1)}
+                        disabled={extraDays <= 0}
+                        aria-label="Kurangi extra days"
+                      >
+                        -
+                      </button>
+                      <span className="sched-step-num" aria-live="polite">{extraDays}</span>
+                      <button
+                        type="button"
+                        className="sched-step-btn"
+                        onClick={() => changeExtraDays(1)}
+                        disabled={extraDays >= 7}
+                        aria-label="Tambah extra days"
+                      >
+                        +
+                      </button>
+                    </div>
+                    <span className="sched-extra-unit">Hari</span>
+                  </div>
                 </div>
               </div>
 

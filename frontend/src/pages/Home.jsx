@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { Link } from "react-router-dom";
 import ProductCard from "../components/ProductCard";
 import CountUp from "../components/CountUp";
-import { SCHEDULE_MODAL_DISMISSED_KEY, useStore } from "../context/StoreContext";
+import { SCHEDULE_PROMPTED_KEY, useStore } from "../context/StoreContext";
 import { REVIEWS, FITTING_SESSIONS } from "../data/products";
 
 const Stars = ({ n }) => (
@@ -12,22 +12,19 @@ const Stars = ({ n }) => (
 );
 
 export default function Home() {
-  const { products, loadingProducts, rentalScheduleFilter, openScheduleModal } = useStore();
+  const { products, loadingProducts, openScheduleModal } = useStore();
   const popular = products.filter((p) => !p.booked).slice(0, 4);
 
-  // Tampilkan modal Cek Jadwal Sewa otomatis saat pertama kali membuka Home dalam sesi baru
+  // Otomatis tampilkan modal Check Jadwal saat pertama kali masuk ke Beranda (/) dalam sesi ini
   useEffect(() => {
     try {
-      const dismissed = sessionStorage.getItem(SCHEDULE_MODAL_DISMISSED_KEY);
-      if (!rentalScheduleFilter && !dismissed) {
+      if (!sessionStorage.getItem(SCHEDULE_PROMPTED_KEY)) {
         openScheduleModal();
       }
     } catch {
-      if (!rentalScheduleFilter) {
-        openScheduleModal();
-      }
+      openScheduleModal();
     }
-  }, [rentalScheduleFilter, openScheduleModal]);
+  }, [openScheduleModal]);
 
   return (
     <>

@@ -4,7 +4,7 @@ import ProductCard from "../components/ProductCard";
 import { SearchIcon } from "../components/Icons";
 import { useStore } from "../context/StoreContext";
 import { SUBCATS } from "../data/products";
-import { buildSchedule, fmtDate, fmtDateLong } from "../utils/format";
+import { buildSchedule, fmtDate } from "../utils/format";
 
 const COLORS = [
   { v: "Merah", c: "#7a1f2c" },
@@ -30,9 +30,9 @@ export default function Catalog() {
     subcatsMap,
     loadingProducts,
     dbError,
-    rentalScheduleFilter,
+    scheduleFilter,
     openScheduleModal,
-    clearRentalScheduleFilter,
+    clearScheduleFilter,
     isProductConflictOnSchedule,
   } = useStore();
   const [params] = useSearchParams();
@@ -75,7 +75,7 @@ export default function Catalog() {
     const qq = q.toLowerCase();
     const out = products.filter((p) => {
       const conflictOnDate =
-        rentalScheduleFilter?.eventDate && isProductConflictOnSchedule(p.id);
+        scheduleFilter?.eventDate && isProductConflictOnSchedule(p.id);
       return (
         (kategori === "semua" || p.cat === kategori) &&
         (!jenis.length || jenis.includes(p.sub)) &&
@@ -103,24 +103,25 @@ export default function Catalog() {
     available,
     q,
     sort,
-    rentalScheduleFilter,
+    scheduleFilter,
     isProductConflictOnSchedule,
   ]);
 
   const scheduleRangeInfo = useMemo(() => {
-    if (!rentalScheduleFilter?.eventDate) return null;
+    if (!scheduleFilter?.eventDate) return null;
+    const deliveryType = scheduleFilter.deliveryType || scheduleFilter.type || "dalam_kota";
     const sched = buildSchedule(
-      rentalScheduleFilter.type,
-      rentalScheduleFilter.eventDate,
-      rentalScheduleFilter.extraDays || 0
+      deliveryType,
+      scheduleFilter.eventDate,
+      scheduleFilter.extraDays || 0
     );
     if (!sched.length) return null;
     const tglAmbil = sched[0]?.date;
     const tglKembali = sched.find((s) => s.role === "kembali")?.date;
-    const baseDays = rentalScheduleFilter.type === "luar_kota" ? 5 : 3;
-    const totalDays = baseDays + (Number(rentalScheduleFilter.extraDays) || 0);
-    return { tglAmbil, tglKembali, totalDays };
-  }, [rentalScheduleFilter]);
+    const baseDays = deliveryType === "luar_kota" ? 5 : 3;
+    const totalDays = baseDays + (Number(scheduleFilter.extraDays) || 0);
+    return { tglAmbil, tglKembali, totalDays, deliveryType };
+  }, [scheduleFilter]);
 
   const resetAll = () => {
     setKategori("semua");
@@ -130,7 +131,7 @@ export default function Catalog() {
     setTema([]);
     setAvailable(false);
     setQ("");
-    clearRentalScheduleFilter();
+    clearScheduleFilter();
   };
 
   return (
@@ -215,34 +216,41 @@ export default function Catalog() {
         </aside>
 
         <div className="catalog-main">
-          {rentalScheduleFilter?.eventDate && scheduleRangeInfo && (
+          {scheduleFilter?.eventDate && scheduleRangeInfo && (
             <div className="catalog-sched-banner">
               <div className="csb-info">
-                <span className="csb-badge">
-                  Jadwal Aktif ·{" "}
-                  {rentalScheduleFilter.type === "luar_kota"
-                    ? "Luar Kota (Ekspedisi)"
-                    : "Dalam Kota (Ambil/Kurir Lokal)"}{" "}
-                  · {scheduleRangeInfo.totalDays} Hari
-                </span>
-                <p>
-                  Tanggal Pakai:{" "}
-                  <strong>{fmtDateLong(rentalScheduleFilter.eventDate)}</strong>{" "}
-                  <small>
-                    (Rentang sewa:{" "}
-                    {fmtDate(scheduleRangeInfo.tglAmbil, {
-                      day: "numeric",
-                      month: "short",
-                    })}{" "}
-                    –{" "}
-                    {fmtDate(scheduleRangeInfo.tglKembali, {
+                <span className="csb-badge">Jadwal Sewa Aktif</span>
+                <p className="csb-headline">
+                  Jadwal Terpilih:{" "}
+                  <strong>
+                    {fmtDate(scheduleFilter.eventDate, {
                       day: "numeric",
                       month: "short",
                       year: "numeric",
                     })}
-                    )
-                  </small>
+                  </strong>{" "}
+                  •{" "}
+                  <strong>
+                    {scheduleRangeInfo.deliveryType === "luar_kota"
+                      ? "Luar Kota"
+                      : "Dalam Kota"}
+                  </strong>{" "}
+                  (+{Number(scheduleFilter.extraDays) || 0} Extra Days)
                 </p>
+                <small className="csb-sub">
+                  Rentang sewa:{" "}
+                  {fmtDate(scheduleRangeInfo.tglAmbil, {
+                    day: "numeric",
+                    month: "short",
+                  })}{" "}
+                  –{" "}
+                  {fmtDate(scheduleRangeInfo.tglKembali, {
+                    day: "numeric",
+                    month: "short",
+                    year: "numeric",
+                  })}{" "}
+                  ({scheduleRangeInfo.totalDays} hari)
+                </small>
               </div>
               <div className="csb-actions">
                 <button
@@ -255,7 +263,7 @@ export default function Catalog() {
                 <button
                   type="button"
                   className="link-btn"
-                  onClick={clearRentalScheduleFilter}
+                  onClick={clearScheduleFilter}
                 >
                   Reset
                 </button>

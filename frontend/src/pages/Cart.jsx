@@ -10,8 +10,13 @@ import { TrashIcon } from "../components/Icons";
 
 export default function Cart() {
   const navigate = useNavigate();
-  const { state, cartItems, bookedDatesByProduct, removeFromCart, setItemSize, setCartSchedule } = useStore();
-  const sched = state.cart.schedule;
+  const { state, cartItems, bookedDatesByProduct, removeFromCart, setItemSize, setCartSchedule, scheduleFilter, setScheduleFilter } = useStore();
+  const sched = state.cart.schedule || (scheduleFilter?.eventDate ? {
+    type: scheduleFilter.deliveryType || scheduleFilter.type || "dalam_kota",
+    deliveryType: scheduleFilter.deliveryType || scheduleFilter.type || "dalam_kota",
+    eventDate: scheduleFilter.eventDate,
+    extraDays: scheduleFilter.extraDays || 0,
+  } : null);
   const [editDate, setEditDate] = useState(false);
 
   if (!cartItems.length) {
@@ -59,7 +64,9 @@ export default function Cart() {
               <button className="link-btn" onClick={() => setEditDate((v) => !v)}>{editDate ? "Tutup" : "Ubah tanggal"}</button>
             </div>
             <p className="panel-sub">
-              <span className={`badge ${sched.type === "luar_kota" ? "badge-gold" : ""}`}>{t.label} · {t.days + extraDays} hari</span>
+              <span className={`badge ${sched.type === "luar_kota" ? "badge-gold" : ""}`}>
+                {t.label} · {t.days + extraDays} hari{extraDays > 0 ? ` (+${extraDays} Extra Days)` : ""}
+              </span>
               &nbsp; Hari acara <strong>{fmtDateLong(sched.eventDate)}</strong>
             </p>
             {!valid.ok && (
@@ -69,13 +76,22 @@ export default function Cart() {
               <div className="seg type-seg">
                 {Object.values(RENTAL_TYPES).map((rt) => (
                   <button key={rt.key} className={`seg-btn ${sched.type === rt.key ? "active" : ""}`}
-                    onClick={() => setCartSchedule({ ...sched, type: rt.key })}>{rt.label}</button>
+                    onClick={() => {
+                      const next = { ...sched, type: rt.key, deliveryType: rt.key };
+                      setCartSchedule(next);
+                      setScheduleFilter(next);
+                    }}>{rt.label}</button>
                 ))}
               </div>
             ) : null}
             {editDate && (
               <RentalCalendar productIds={ids} type={sched.type} extraDays={extraDays} value={sched.eventDate}
-                onChange={(d) => { setCartSchedule({ ...sched, eventDate: d }); setEditDate(false); }} />
+                onChange={(d) => {
+                  const next = { ...sched, eventDate: d };
+                  setCartSchedule(next);
+                  setScheduleFilter(next);
+                  setEditDate(false);
+                }} />
             )}
             <ScheduleTimeline type={sched.type} eventDate={sched.eventDate} extraDays={extraDays} compact />
           </div>

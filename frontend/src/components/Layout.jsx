@@ -24,7 +24,7 @@ function CalendarCheckIcon() {
 }
 
 function Header() {
-  const { cartCount, state, rentalScheduleFilter, openScheduleModal } = useStore();
+  const { cartCount, state, scheduleFilter, openScheduleModal } = useStore();
   const [scrolled, setScrolled] = useState(false);
   const [open, setOpen] = useState(false);
   const { pathname } = useLocation();
@@ -38,11 +38,9 @@ function Header() {
     setOpen(false);
   }, [pathname]);
 
-  const scheduleSummary = rentalScheduleFilter?.eventDate
-    ? `${fmtDate(rentalScheduleFilter.eventDate, { day: "numeric", month: "short" })} · ${
-        rentalScheduleFilter.type === "luar_kota" ? "Luar Kota" : "Dalam Kota"
-      }${rentalScheduleFilter.extraDays > 0 ? ` (+${rentalScheduleFilter.extraDays}hr)` : ""}`
-    : "Cek Jadwal";
+  const scheduleSummary = scheduleFilter?.eventDate
+    ? `Check Jadwal (${fmtDate(scheduleFilter.eventDate, { day: "numeric", month: "short" })})`
+    : "Check Jadwal";
 
   return (
     <header className={`navbar ${scrolled ? "scrolled" : ""}`}>
@@ -61,10 +59,10 @@ function Header() {
         <div className="nav-actions">
           <button
             type="button"
-            className={`nav-sched-btn ${rentalScheduleFilter?.eventDate ? "active" : ""}`}
+            className={`nav-sched-btn ${scheduleFilter?.eventDate ? "active" : ""}`}
             onClick={openScheduleModal}
-            title="Check Jadwal Sewa"
-            aria-label="Check Jadwal Sewa"
+            title="Check Jadwal"
+            aria-label="Check Jadwal"
           >
             <CalendarCheckIcon />
             <span>{scheduleSummary}</span>

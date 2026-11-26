@@ -25,9 +25,14 @@ const Option = ({ name, value, checked, onChange, title, desc, extra, disabled }
 
 export default function Checkout() {
   const navigate = useNavigate();
-  const { state, cartItems, bookedDatesByProduct, setItemCustomSize, createOrder, clearCart } = useStore();
-  const sched = state.cart.schedule;
-  const isLuar = sched?.type === "luar_kota";
+  const { state, cartItems, bookedDatesByProduct, setItemCustomSize, createOrder, clearCart, scheduleFilter } = useStore();
+  const sched = state.cart.schedule || (scheduleFilter?.eventDate ? {
+    type: scheduleFilter.deliveryType || scheduleFilter.type || "dalam_kota",
+    deliveryType: scheduleFilter.deliveryType || scheduleFilter.type || "dalam_kota",
+    eventDate: scheduleFilter.eventDate,
+    extraDays: scheduleFilter.extraDays || 0,
+  } : null);
+  const isLuar = (sched?.deliveryType || sched?.type) === "luar_kota";
 
   const [f, setF] = useState({
     name: "", wa: "", email: "",
@@ -314,7 +319,12 @@ export default function Checkout() {
               })}
             </ul>
             <div className="sum-sched">
-              <span className={`badge ${isLuar ? "badge-gold" : ""}`}>{t.label} · {t.days + extraDays} hari</span>
+              <span className={`badge ${isLuar ? "badge-gold" : ""}`}>
+                {t.label} · {t.days + extraDays} hari{extraDays > 0 ? ` (+${extraDays} Extra Days)` : ""}
+              </span>
+              <p className="sum-sched-meta">
+                Tanggal Pakai: <strong>{fmtDateLong(sched.eventDate)}</strong>
+              </p>
               <ScheduleTimeline type={sched.type} eventDate={sched.eventDate} extraDays={extraDays} compact />
             </div>
             <dl className="sum-rows">

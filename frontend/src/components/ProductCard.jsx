@@ -4,16 +4,16 @@ import { itemRentalPrice, rupiah } from "../utils/format";
 import { HeartIcon } from "./Icons";
 
 export default function ProductCard({ p }) {
-  const { isFav, toggleFav, rentalScheduleFilter, isProductConflictOnSchedule } = useStore();
+  const { isFav, toggleFav, scheduleFilter, isProductConflictOnSchedule } = useStore();
   const fav = isFav(p.id);
-  const hasScheduleFilter = Boolean(rentalScheduleFilter?.eventDate);
+  const hasScheduleFilter = Boolean(scheduleFilter?.eventDate);
   const scheduleConflict = hasScheduleFilter && isProductConflictOnSchedule(p.id);
   const isUnavailableOnDate = scheduleConflict || (hasScheduleFilter && p.booked);
 
-  const activeType = rentalScheduleFilter?.type || "dalam_kota";
+  const activeType = scheduleFilter?.deliveryType || scheduleFilter?.type || "dalam_kota";
   const displayPrice = hasScheduleFilter ? itemRentalPrice(p, activeType) : p.price;
   const displayDays =
-    (activeType === "luar_kota" ? 5 : 3) + (hasScheduleFilter ? Number(rentalScheduleFilter?.extraDays || 0) : 0);
+    (activeType === "luar_kota" ? 5 : 3) + (hasScheduleFilter ? Number(scheduleFilter?.extraDays || 0) : 0);
 
   return (
     <article className={`product ${isUnavailableOnDate ? "product-unavail-date" : ""}`}>

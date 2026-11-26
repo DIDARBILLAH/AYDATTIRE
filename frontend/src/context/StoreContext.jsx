@@ -2,25 +2,29 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useState } from "react";
 import { defaultCustomSize, PAYMENT_HOLD_MINUTES, PRODUCTS, SUBCATS } from "../data/products";
 import { isSupabaseConfigured, supabase, uploadOrderFile } from "../lib/supabase";
-import { addDays, buildSchedule } from "../utils/format";
+import { addDays, buildSchedule, isBookedDate } from "../utils/format";
 
 const KEY = "aydattire:v1";
 const PRODUCTS_KEY = "aydattire:products:v1";
 const CATEGORIES_KEY = "aydattire:categories:v1";
 const ADMIN_SESSION_KEY = "aydattire:admin:v1";
-export const SCHEDULE_FILTER_SESSION_KEY = "aydattire:schedule_filter:v1";
-export const SCHEDULE_MODAL_DISMISSED_KEY = "aydattire:schedule_modal_dismissed:v1";
+export const SCHEDULE_FILTER_SESSION_KEY = "ayd_schedule_filter";
+export const SCHEDULE_PROMPTED_KEY = "ayd_schedule_prompted";
+export const SCHEDULE_MODAL_DISMISSED_KEY = SCHEDULE_PROMPTED_KEY;
 
 function loadSessionScheduleFilter() {
   try {
     const raw = sessionStorage.getItem(SCHEDULE_FILTER_SESSION_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (parsed && parsed.eventDate) {
+      const delivery = parsed?.deliveryType || parsed?.type;
+      if (parsed && parsed.eventDate && delivery) {
+        const normalizedType = delivery === "luar_kota" ? "luar_kota" : "dalam_kota";
         return {
           eventDate: String(parsed.eventDate),
           extraDays: Math.max(0, Math.min(7, Number(parsed.extraDays) || 0)),
-          type: parsed.type === "luar_kota" ? "luar_kota" : "dalam_kota",
+          deliveryType: normalizedType,
+          type: normalizedType,
         };
       }
     }
@@ -187,7 +191,8 @@ function reducer(state, action) {
       const sameSchedule =
         state.cart.schedule &&
         state.cart.schedule.type === schedule.type &&
-        state.cart.schedule.eventDate === schedule.eventDate;
+        state.cart.schedule.eventDate === schedule.eventDate &&
+        (Number(state.cart.schedule.extraDays) || 0) === (Number(schedule.extraDays) || 0);
       const base = sameSchedule ? state.cart.items : [];
       const exists = base.some((i) => i.productId === productId);
       const items = exists
@@ -271,8 +276,15 @@ export function StoreProvider({ children }) {
   const [authLoading, setAuthLoading] = useState(isSupabaseConfigured);
 
   // Filter Jadwal Sewa Global (disimpan di sessionStorage agar tidak muncul terus-menerus di setiap refresh)
-  const [rentalScheduleFilter, setRentalScheduleFilterState] = useState(loadSessionScheduleFilter);
-  const [isScheduleModalOpen, setIsScheduleModalOpen] = useState(false);
+  const [scheduleFilter, setScheduleFilterState] = useState(loadSessionScheduleFilter);
+  const [isScheduleModalOpen, setIsScheduleModalOpen] = useState(() => {
+    if (typeof window === "undefined") return false;
+    try {
+      return window.location.pathname === "/" && !sessionStorage.getItem(SCHEDULE_PROMPTED_KEY);
+    } catch {
+      return window.location.pathname === "/";
+    }
+  });
 
   const openScheduleModal = useCallback(() => {
     setIsScheduleModalOpen(true);
@@ -281,16 +293,17 @@ export function StoreProvider({ children }) {
   const closeScheduleModal = useCallback(() => {
     setIsScheduleModalOpen(false);
     try {
-      sessionStorage.setItem(SCHEDULE_MODAL_DISMISSED_KEY, "1");
+      sessionStorage.setItem(SCHEDULE_PROMPTED_KEY, "true");
     } catch {
       // abaikan
     }
   }, []);
 
-  const setRentalScheduleFilter = useCallback(
+  const setScheduleFilter = useCallback(
     (filter) => {
-      if (!filter || !filter.eventDate) {
-        setRentalScheduleFilterState(null);
+      const rawDelivery = filter?.deliveryType || filter?.type;
+      if (!filter || !filter.eventDate || !rawDelivery) {
+        setScheduleFilterState(null);
         try {
           sessionStorage.removeItem(SCHEDULE_FILTER_SESSION_KEY);
         } catch {
@@ -298,15 +311,17 @@ export function StoreProvider({ children }) {
         }
         return null;
       }
+      const normalizedType = rawDelivery === "luar_kota" ? "luar_kota" : "dalam_kota";
       const normalized = {
         eventDate: String(filter.eventDate),
         extraDays: Math.max(0, Math.min(7, Number(filter.extraDays) || 0)),
-        type: filter.type === "luar_kota" ? "luar_kota" : "dalam_kota",
+        deliveryType: normalizedType,
+        type: normalizedType,
       };
-      setRentalScheduleFilterState(normalized);
+      setScheduleFilterState(normalized);
       try {
         sessionStorage.setItem(SCHEDULE_FILTER_SESSION_KEY, JSON.stringify(normalized));
-        sessionStorage.setItem(SCHEDULE_MODAL_DISMISSED_KEY, "1");
+        sessionStorage.setItem(SCHEDULE_PROMPTED_KEY, "true");
       } catch {
         // abaikan
       }
@@ -315,7 +330,8 @@ export function StoreProvider({ children }) {
         dispatch({
           type: "cart/schedule",
           schedule: {
-            type: normalized.type,
+            type: normalized.deliveryType,
+            deliveryType: normalized.deliveryType,
             eventDate: normalized.eventDate,
             extraDays: normalized.extraDays,
           },
@@ -326,8 +342,8 @@ export function StoreProvider({ children }) {
     [state.cart.items.length]
   );
 
-  const clearRentalScheduleFilter = useCallback(() => {
-    setRentalScheduleFilterState(null);
+  const clearScheduleFilter = useCallback(() => {
+    setScheduleFilterState(null);
     try {
       sessionStorage.removeItem(SCHEDULE_FILTER_SESSION_KEY);
     } catch {
@@ -541,17 +557,16 @@ export function StoreProvider({ children }) {
     return map;
   }, [state.orders]);
 
-  // Cek apakah sebuah produk bentrok dengan rentang jadwal (tgl_ambil s.d. tgl_selesai_laundry) pada tabel orders
+  // Cek apakah sebuah produk bentrok dengan rentang jadwal sewa (pesanan aktif & kalender ketersediaan)
   const isProductConflictOnSchedule = useCallback(
     (productId, customFilter = null) => {
-      const filter = customFilter || rentalScheduleFilter;
+      const filter = customFilter || scheduleFilter;
       if (!filter || !filter.eventDate) return false;
       const pid = Number(productId);
-      const bookedSet = bookedDatesByProduct[pid];
-      if (!bookedSet || bookedSet.size === 0) return false;
+      const deliveryType = filter.deliveryType || filter.type || "dalam_kota";
 
       const sched = buildSchedule(
-        filter.type || "dalam_kota",
+        deliveryType,
         filter.eventDate,
         filter.extraDays || 0
       );
@@ -561,12 +576,12 @@ export function StoreProvider({ children }) {
       const end = sched[sched.length - 1].date;
       let cur = start;
       while (cur <= end) {
-        if (bookedSet.has(cur)) return true;
+        if (isBookedDate(pid, cur, bookedDatesByProduct)) return true;
         cur = addDays(cur, 1);
       }
       return false;
     },
-    [rentalScheduleFilter, bookedDatesByProduct]
+    [scheduleFilter, bookedDatesByProduct]
   );
 
   const api = useMemo(() => {
@@ -606,12 +621,15 @@ export function StoreProvider({ children }) {
       dbError,
       isSupabaseConfigured,
       bookedDatesByProduct,
-      rentalScheduleFilter,
+      scheduleFilter,
+      rentalScheduleFilter: scheduleFilter,
       isScheduleModalOpen,
       openScheduleModal,
       closeScheduleModal,
-      setRentalScheduleFilter,
-      clearRentalScheduleFilter,
+      setScheduleFilter,
+      setRentalScheduleFilter: setScheduleFilter,
+      clearScheduleFilter,
+      clearRentalScheduleFilter: clearScheduleFilter,
       isProductConflictOnSchedule,
       cartItems,
       cartCount: cartItems.length,
@@ -1266,12 +1284,12 @@ export function StoreProvider({ children }) {
     loadingOrders,
     dbError,
     bookedDatesByProduct,
-    rentalScheduleFilter,
+    scheduleFilter,
     isScheduleModalOpen,
     openScheduleModal,
     closeScheduleModal,
-    setRentalScheduleFilter,
-    clearRentalScheduleFilter,
+    setScheduleFilter,
+    clearScheduleFilter,
     isProductConflictOnSchedule,
     adminUser,
     authLoading,
