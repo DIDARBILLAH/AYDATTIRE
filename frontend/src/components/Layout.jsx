@@ -24,10 +24,15 @@ function CalendarCheckIcon() {
 }
 
 function Header() {
-  const { cartCount, state, scheduleFilter, openScheduleModal } = useStore();
+  const { cartCount, state, myOrderIds, scheduleFilter, openScheduleModal } = useStore();
   const [scrolled, setScrolled] = useState(false);
   const [open, setOpen] = useState(false);
   const { pathname } = useLocation();
+
+  // Hitung jumlah pesanan aktif milik perangkat / akun lokal ini
+  const myCount = Array.isArray(myOrderIds)
+    ? state.orders.filter((o) => myOrderIds.includes(String(o.id).trim().toUpperCase())).length
+    : 0;
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 10);
@@ -55,7 +60,7 @@ function Header() {
           {/* Untuk tampilan drawer mobile jika menu samping dibuka */}
           <NavLink to="/pesanan" className={({ isActive }) => `nav-orders mobile-only ${isActive ? "active" : ""}`}>
             <span>Pesanan Saya</span>
-            {state.orders.length > 0 && <em className="nav-pill">{state.orders.length}</em>}
+            {myCount > 0 && <em className="nav-pill">{myCount}</em>}
           </NavLink>
         </nav>
         <div className="nav-actions">
@@ -76,7 +81,7 @@ function Header() {
           </Link>
           <Link to="/pesanan" className="btn btn-primary btn-sm nav-orders-btn hide-sm">
             <span>Pesanan Saya</span>
-            {state.orders.length > 0 && <em className="nav-pill-badge">{state.orders.length}</em>}
+            {myCount > 0 && <em className="nav-pill-badge">{myCount}</em>}
           </Link>
           <button className="icon-btn menu-toggle" aria-label="Menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
             <MenuIcon />

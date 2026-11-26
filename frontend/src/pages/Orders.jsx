@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useStore } from "../context/StoreContext";
 import { BANKS, RENTAL_TYPES } from "../data/products";
@@ -28,6 +28,8 @@ const daysUntil = (iso) => Math.round((fromISO(iso) - fromISO(todayISO())) / 864
 export default function Orders() {
   const {
     state,
+    myOrderIds,
+    claimMyOrderId,
     updateOrder,
     uploadFile,
     uploadBalanceProof,
@@ -47,6 +49,13 @@ export default function Orders() {
   const [refundErr, setRefundErr] = useState({});
   const [savingId, setSavingId] = useState(null);
 
+  // Form Lacak Pesanan Manual
+  const [trackCode, setTrackCode] = useState("");
+  const [trackPhone, setTrackPhone] = useState("");
+  const [trackErr, setTrackErr] = useState("");
+  const [trackSuccess, setTrackSuccess] = useState("");
+  const [searchingOrder, setSearchingOrder] = useState(false);
+
   // State opsi pelunasan per order (sama dengan opsi pembayaran: QRIS, VA, Transfer)
   const [balanceMethod, setBalanceMethod] = useState({}); // { [orderId]: "qris" | "va" | "transfer" }
   const [balanceBank, setBalanceBank] = useState({}); // { [orderId]: "BCA" | "BNI" | "MANDIRI" | "BRI" }
@@ -57,10 +66,67 @@ export default function Orders() {
   const [reuploadMode, setReuploadMode] = useState({});
   const [previewModal, setPreviewModal] = useState(null); // { orderId, url, amount, paidAt, payMethod }
 
-  // Pesanan "pending" yang lewat batas waktu ditampilkan sebagai kedaluwarsa
-  const orders = state.orders.map((o) =>
-    o.status === "pending" && Date.now() > o.expiresAt ? { ...o, status: "expired" } : o
-  );
+  // PRIVACY FILTER: Hanya tampilkan pesanan yang terdaftar di myOrderIds milik browser ini
+  const rawMyOrderIds = useMemo(() => {
+    return Array.isArray(myOrderIds) ? myOrderIds.map((id) => String(id).trim().toUpperCase()) : [];
+  }, [myOrderIds]);
+
+  const orders = useMemo(() => {
+    const list = state.orders
+      .filter((o) => rawMyOrderIds.includes(String(o.id).trim().toUpperCase()))
+      .map((o) =>
+        o.status === "pending" && Date.now() > o.expiresAt ? { ...o, status: "expired" } : o
+      );
+    return list;
+  }, [state.orders, rawMyOrderIds]);
+
+  // Handler Lacak Pesanan Manual dengan Kode Pesanan & WhatsApp
+  const handleTrackOrder = async (e) => {
+    e.preventDefault();
+    setTrackErr("");
+    setTrackSuccess("");
+
+    const cleanCode = String(trackCode || "").trim().toUpperCase();
+    const cleanPhone = String(trackPhone || "").replace(/[^0-9]/g, "");
+
+    if (!cleanCode) {
+      setTrackErr("Silakan masukkan Kode Pesanan Anda.");
+      return;
+    }
+    if (!cleanPhone || cleanPhone.length < 8) {
+      setTrackErr("Silakan masukkan Nomor WhatsApp pemesanan yang valid.");
+      return;
+    }
+
+    setSearchingOrder(true);
+    try {
+      if (typeof refreshOrders === "function") {
+        await refreshOrders();
+      }
+
+      const matched = state.orders.find((o) => {
+        const orderIdMatch = String(o.id || "").trim().toUpperCase() === cleanCode;
+        const phoneRaw = String(o.customer?.wa || o.customer?.phone || "").replace(/[^0-9]/g, "");
+        const phoneMatch = phoneRaw.endsWith(cleanPhone.slice(-8)) || cleanPhone.endsWith(phoneRaw.slice(-8));
+        return orderIdMatch && phoneMatch;
+      });
+
+      if (!matched) {
+        setTrackErr("Pesanan tidak ditemukan. Pastikan Kode Pesanan dan Nomor WhatsApp sudah sesuai.");
+        return;
+      }
+
+      claimMyOrderId(matched.id);
+      setTrackSuccess(`Pesanan ${matched.id} berhasil ditemukan dan ditambahkan ke daftar!`);
+      setExpandedId(matched.id);
+      setTrackCode("");
+      setTrackPhone("");
+    } catch (err) {
+      setTrackErr(err.message || "Gagal mencari pesanan. Silakan coba lagi.");
+    } finally {
+      setSearchingOrder(false);
+    }
+  };
 
   const toggleDetail = (id) => setExpandedId((prev) => (prev === id ? null : id));
 
@@ -254,14 +320,65 @@ export default function Orders() {
       <section className="container flow-page">
         {dbError && <p className="hint warn" style={{ marginBottom: 18 }}>{dbError}</p>}
 
+        {/* Form Lacak Pesanan Manual */}
+        <div className="track-order-card">
+          <div className="track-order-head">
+            <div>
+              <h3>Lacak Pesanan</h3>
+              <p>Membuka dari perangkat lain atau riwayat belum muncul? Masukkan kode pesanan & nomor WhatsApp untuk menampilkan pesanan Anda.</p>
+            </div>
+          </div>
+          <form onSubmit={handleTrackOrder} className="track-order-form" noValidate>
+            <div className="track-form-grid">
+              <div className="track-field">
+                <label htmlFor="track-code">Kode Pesanan</label>
+                <input
+                  id="track-code"
+                  type="text"
+                  placeholder="Contoh: AYD-261113-ABCD"
+                  value={trackCode}
+                  onChange={(e) => {
+                    setTrackCode(e.target.value.toUpperCase());
+                    setTrackErr("");
+                    setTrackSuccess("");
+                  }}
+                  className="track-input mono"
+                />
+              </div>
+              <div className="track-field">
+                <label htmlFor="track-phone">Nomor WhatsApp Pemesanan</label>
+                <input
+                  id="track-phone"
+                  type="tel"
+                  placeholder="Contoh: 081234567890"
+                  value={trackPhone}
+                  onChange={(e) => {
+                    setTrackPhone(e.target.value);
+                    setTrackErr("");
+                    setTrackSuccess("");
+                  }}
+                  className="track-input"
+                />
+              </div>
+              <div className="track-action">
+                <button type="submit" className="btn btn-primary" disabled={searchingOrder}>
+                  {searchingOrder ? <><span className="spinner" /> Mencari…</> : "Cari Pesanan"}
+                </button>
+              </div>
+            </div>
+            {trackErr && <p className="track-msg err" role="alert">{trackErr}</p>}
+            {trackSuccess && <p className="track-msg ok" role="status">✓ {trackSuccess}</p>}
+          </form>
+        </div>
+
         {loadingOrders && !orders.length ? (
           <div className="loading-box"><span className="spinner dark" /> Memuat riwayat pesanan…</div>
         ) : !orders.length ? (
           <div className="empty">
             <div className="empty-icon">🧾</div>
-            <h3>Belum ada pesanan</h3>
-            <p>Pesanan yang Anda buat akan muncul di sini.</p>
-            <Link to="/katalog" className="btn btn-primary btn-sm">Mulai Sewa</Link>
+            <h3>Belum ada riwayat pesanan di perangkat ini</h3>
+            <p>Jika Anda sudah pernah membuat pesanan di butik atau perangkat lain, gunakan form <strong>Lacak Pesanan</strong> di atas untuk memunculkannya.</p>
+            <Link to="/katalog" className="btn btn-primary btn-sm">Mulai Sewa Sekarang</Link>
           </div>
         ) : (
           <ul className="order-list">

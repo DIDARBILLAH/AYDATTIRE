@@ -11,6 +11,22 @@ const ADMIN_SESSION_KEY = "aydattire:admin:v1";
 export const SCHEDULE_FILTER_SESSION_KEY = "ayd_schedule_filter";
 export const SCHEDULE_PROMPTED_KEY = "ayd_schedule_prompted";
 export const SCHEDULE_MODAL_DISMISSED_KEY = SCHEDULE_PROMPTED_KEY;
+export const MY_ORDERS_KEY = "ayd_my_order_ids";
+
+function loadLocalMyOrderIds() {
+  try {
+    const raw = localStorage.getItem(MY_ORDERS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return parsed.map((id) => String(id).trim().toUpperCase()).filter(Boolean);
+      }
+    }
+  } catch {
+    // abaikan
+  }
+  return [];
+}
 
 function loadSessionScheduleFilter() {
   try {
@@ -274,6 +290,25 @@ export function StoreProvider({ children }) {
   // Admin Auth state (Supabase Auth + Demo Fallback)
   const [adminUser, setAdminUser] = useState(loadLocalAdmin);
   const [authLoading, setAuthLoading] = useState(isSupabaseConfigured);
+
+  // Jejak ID pesanan lokal per browser (Privacy Filter: pelanggan hanya melihat pesanannya sendiri)
+  const [myOrderIds, setMyOrderIds] = useState(loadLocalMyOrderIds);
+
+  const claimMyOrderId = useCallback((orderId) => {
+    if (!orderId) return;
+    const cleanId = String(orderId).trim().toUpperCase();
+    if (!cleanId) return;
+    setMyOrderIds((prev) => {
+      if (prev.includes(cleanId)) return prev;
+      const next = [cleanId, ...prev];
+      try {
+        localStorage.setItem(MY_ORDERS_KEY, JSON.stringify(next));
+      } catch {
+        // abaikan
+      }
+      return next;
+    });
+  }, []);
 
   // Filter Jadwal Sewa Global (disimpan di sessionStorage agar tidak muncul terus-menerus di setiap refresh)
   const [scheduleFilter, setScheduleFilterState] = useState(loadSessionScheduleFilter);
@@ -633,6 +668,9 @@ export function StoreProvider({ children }) {
       isProductConflictOnSchedule,
       cartItems,
       cartCount: cartItems.length,
+      myOrderIds,
+      myOrdersCount: myOrderIds.length,
+      claimMyOrderId,
       getProductById: findProduct,
       refreshProducts,
       refreshOrders,
@@ -839,6 +877,7 @@ export function StoreProvider({ children }) {
         }
 
         dispatch({ type: "order/create", order: full });
+        claimMyOrderId(full.id);
         return full;
       },
 
@@ -1291,6 +1330,8 @@ export function StoreProvider({ children }) {
     setScheduleFilter,
     clearScheduleFilter,
     isProductConflictOnSchedule,
+    myOrderIds,
+    claimMyOrderId,
     adminUser,
     authLoading,
     findProduct,
