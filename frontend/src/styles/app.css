@@ -7,7 +7,28 @@
 .btn:disabled { opacity: .5; cursor: not-allowed; transform: none !important; box-shadow: none !important; }
 
 /* ---------- Navbar Extensions & Product Card ---------- */
-.nav-orders { display: inline-flex; align-items: center; gap: 6px; }
+.nav-orders { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.nav-orders.mobile-only { display: none; }
+.nav-orders-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+}
+.nav-pill-badge {
+  font-style: normal;
+  font-size: .72rem;
+  font-weight: 700;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--gold);
+  color: var(--maroon-dark);
+  display: inline-grid;
+  place-items: center;
+  line-height: 1;
+}
 .nav-pill {
   font-style: normal;
   font-size: .7rem;
@@ -2941,6 +2962,11 @@
     align-items: center;
     justify-content: space-between;
     color: var(--ink);
+    white-space: nowrap;
+  }
+
+  .nav-orders.mobile-only {
+    display: flex !important;
   }
 
   .nav-links a:last-child {
@@ -3215,18 +3241,31 @@
   .admin-upload-row { flex-direction: column; align-items: stretch; }
 }
 
+/* ---------- Hero Statistics Accent & Icon ---------- */
+.hero-stats strong {
+  display: flex;
+  align-items: baseline;
+}
+.hero-star-icon {
+  font-size: 1.1rem;
+  color: var(--gold, #b8924a);
+  vertical-align: middle;
+  margin-left: 2px;
+  line-height: 1;
+}
+
 /* ---------- Modal Check Jadwal (ScheduleCheckModal) & Navbar Button ---------- */
 .nav-sched-btn {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   height: 38px;
-  padding: 0 14px;
+  padding: 8px 14px;
   border-radius: 999px;
   border: 1.5px solid var(--maroon);
   background: #fff;
   color: var(--maroon);
-  font-size: 0.84rem;
+  font-size: 0.82rem;
   font-weight: 600;
   transition: all 0.2s ease;
   white-space: nowrap;

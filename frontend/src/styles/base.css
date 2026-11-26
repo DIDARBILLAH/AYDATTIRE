@@ -61,16 +61,16 @@ h4 { font-size: 1.05rem; font-weight: 600; margin-bottom: 6px; }
 /* ---------- Navbar ---------- */
 .navbar { position: sticky; top: 0; z-index: 50; background: rgba(250, 246, 240, .88); backdrop-filter: blur(14px); border-bottom: 1px solid transparent; transition: .3s; }
 .navbar.scrolled { border-color: var(--line); box-shadow: 0 6px 24px -18px rgba(0,0,0,.3); }
-.nav-inner { display: flex; align-items: center; justify-content: space-between; height: 76px; }
-.logo { font-family: var(--serif); font-size: 1.75rem; font-weight: 700; letter-spacing: .12em; color: var(--maroon); }
+.nav-inner { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 76px; }
+.logo { font-family: var(--serif); font-size: 1.75rem; font-weight: 700; letter-spacing: .12em; color: var(--maroon); flex-shrink: 0; display: inline-flex; align-items: center; }
 .logo span { color: var(--gold); }
 .logo.light { color: #fff; }
-.nav-links { display: flex; gap: 36px; }
-.nav-links a { font-size: .93rem; font-weight: 500; color: var(--muted); position: relative; padding: 4px 0; transition: .2s; }
+.nav-links { display: flex; gap: 32px; align-items: center; }
+.nav-links a { font-size: .93rem; font-weight: 500; color: var(--muted); position: relative; padding: 4px 0; transition: .2s; white-space: nowrap; }
 .nav-links a:hover, .nav-links a.active { color: var(--maroon); }
 .nav-links a.active::after { content: ""; position: absolute; left: 0; right: 0; bottom: -4px; height: 2px; background: var(--gold); border-radius: 2px; }
-.nav-actions { display: flex; align-items: center; gap: 6px; }
-.nav-actions .btn { margin-left: 8px; }
+.nav-actions { display: flex; align-items: center; gap: 10px; }
+.nav-actions .btn { margin-left: 4px; white-space: nowrap; }
 .menu-toggle { display: none; }
 
 /* ---------- Hero (beranda) ---------- */

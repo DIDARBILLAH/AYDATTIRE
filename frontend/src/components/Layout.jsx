@@ -52,8 +52,10 @@ function Header() {
               {n.label}
             </NavLink>
           ))}
-          <NavLink to="/pesanan" className={({ isActive }) => `nav-orders ${isActive ? "active" : ""}`}>
-            Pesanan Saya{state.orders.length > 0 && <em className="nav-pill">{state.orders.length}</em>}
+          {/* Untuk tampilan drawer mobile jika menu samping dibuka */}
+          <NavLink to="/pesanan" className={({ isActive }) => `nav-orders mobile-only ${isActive ? "active" : ""}`}>
+            <span>Pesanan Saya</span>
+            {state.orders.length > 0 && <em className="nav-pill">{state.orders.length}</em>}
           </NavLink>
         </nav>
         <div className="nav-actions">
@@ -72,7 +74,10 @@ function Header() {
             <BagIcon />
             {cartCount > 0 && <span className="cart-badge">{cartCount}</span>}
           </Link>
-          <Link to="/pesanan" className="btn btn-primary btn-sm hide-sm">Pesanan Saya</Link>
+          <Link to="/pesanan" className="btn btn-primary btn-sm nav-orders-btn hide-sm">
+            <span>Pesanan Saya</span>
+            {state.orders.length > 0 && <em className="nav-pill-badge">{state.orders.length}</em>}
+          </Link>
           <button className="icon-btn menu-toggle" aria-label="Menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
             <MenuIcon />
           </button>

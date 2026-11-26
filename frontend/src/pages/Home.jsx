@@ -42,7 +42,13 @@ export default function Home() {
             <div className="hero-stats">
               <div><CountUp to={500} suffix="+" /><span>Koleksi Busana</span></div>
               <div><CountUp to={2000} suffix="+" /><span>Klien Puas</span></div>
-              <div><CountUp to={4.9} decimals={1} suffix="★" /><span>Rating Ulasan</span></div>
+              <div>
+                <strong>
+                  <CountUp to={4.9} decimals={1} />
+                  <span className="hero-star-icon" aria-hidden="true">★</span>
+                </strong>
+                <span>Rating Ulasan</span>
+              </div>
             </div>
           </div>
 
