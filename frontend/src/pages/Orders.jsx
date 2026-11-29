@@ -1189,8 +1189,8 @@ export default function Orders() {
                             </>
                           ) : (
                             <div className="ktp-note">
-                              <strong>Jaminan KTP Fisik{o.ktpUrl ? " (Foto Ber-Watermark Terunggah ✓)" : ""}</strong>
-                              <p>Anda memilih jaminan KTP asli saat pengambilan di butik. KTP langsung diserahkan kembali kepada Anda saat busana dikembalikan.</p>
+                              <strong>Jaminan: Titip KTP Fisik di Butik</strong>
+                              <p>Anda memilih jaminan KTP asli saat pengambilan di butik. KTP langsung diserahkan kembali kepada Anda saat busana dikembalikan dalam kondisi baik.</p>
                             </div>
                           )}
                         </div>

@@ -100,7 +100,7 @@ export async function sendOrderInvoiceEmail(order) {
     `PIN Rahasia  : ${order.secretPin || "-"}`,
     `Tanggal Acara: ${eventDateLabel}`,
     `Jenis Sewa   : ${serviceType}`,
-    `Jaminan      : ${order.security === "ktp" ? "KTP (Verifikasi Watermark)" : `Deposit Uang (${rupiah(order.totals?.deposit || 0)})`}`,
+    `Jaminan      : ${order.security === "ktp" ? "Titip KTP Fisik di Butik" : `Deposit Uang (${rupiah(order.totals?.deposit || 0)})`}`,
     ``,
     `Daftar Busana:`,
     itemsSummary,

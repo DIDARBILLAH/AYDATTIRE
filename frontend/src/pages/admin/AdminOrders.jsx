@@ -540,30 +540,7 @@ export default function AdminOrders() {
                           {hasDeposit ? (
                             <strong>Deposit Uang ({rupiah(o.totals?.deposit || 0)})</strong>
                           ) : (
-                            <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 6 }}>
-                              <strong>KTP Asli (Fisik saat ambil di butik)</strong>
-                              {o.ktpUrl ? (
-                                <button
-                                  type="button"
-                                  className="btn btn-outline btn-sm"
-                                  onClick={() =>
-                                    openProofModal({
-                                      title: "Foto KTP Jaminan (Watermark)",
-                                      orderId: o.id,
-                                      url: o.ktpUrl,
-                                      name: `KTP-${o.id}`,
-                                    })
-                                  }
-                                >
-                                  <span className="material-symbols-rounded" style={{ fontSize: 16 }}>
-                                    badge
-                                  </span>
-                                  <span>Lihat Foto KTP</span>
-                                </button>
-                              ) : (
-                                <small className="muted-dark">Foto KTP belum diunggah</small>
-                              )}
-                            </div>
+                            <span className="mini-pill info">Jaminan: Titip KTP Fisik di Butik</span>
                           )}
                         </dd>
                       </div>
