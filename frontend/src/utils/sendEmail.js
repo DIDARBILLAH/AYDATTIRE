@@ -8,9 +8,9 @@
 import emailjs from "@emailjs/browser";
 import { fmtDateLong, rupiah } from "./format";
 
-const SERVICE_ID = import.meta.env.VITE_EMAILJS_SERVICE_ID?.trim() || "";
-const ORDER_TEMPLATE_ID = import.meta.env.VITE_EMAILJS_TEMPLATE_ID?.trim() || "";
-const FITTING_TEMPLATE_ID = import.meta.env.VITE_EMAILJS_FITTING_TEMPLATE_ID?.trim() || "";
+const SERVICE_ID = import.meta.env.VITE_EMAILJS_SERVICE_ID?.trim() || "service_id8gh9m";
+const ORDER_TEMPLATE_ID = "template_u20idyj";
+const FITTING_TEMPLATE_ID = "template_si75vhd";
 const PUBLIC_KEY = import.meta.env.VITE_EMAILJS_PUBLIC_KEY?.trim() || "";
 
 const origin =
@@ -50,7 +50,7 @@ export async function sendEmailNotification(templateParams = {}, templateId = OR
         ...templateParams,
         to_email: toEmail,
       },
-      { publicKey: PUBLIC_KEY }
+      PUBLIC_KEY
     );
     console.info("[AYDATTIRE EmailJS] Email terkirim:", {
       templateId: targetTemplateId,
