@@ -305,11 +305,23 @@ function mapDbOrder(row) {
       return {
         courier: ob.courier || "JNE",
         number: ob.number || "",
+        shippingCost: Math.max(0, Number(ob.shipping_cost ?? ob.shippingCost ?? 0)),
         proofUrl: ob.proof_url || ob.proofUrl || "",
         proofName: ob.proof_name || ob.proofName || "",
         shippedAt: ob.shipped_at || ob.shippedAt || null,
       };
     })(),
+    shippingDeduction: Math.max(
+      0,
+      Number(
+        row.shipping_deduction ??
+          row.shippingDeduction ??
+          row.outbound_shipment?.shipping_cost ??
+          row.outbound_shipment?.shippingCost ??
+          row.outboundShipment?.shippingCost ??
+          0
+      )
+    ),
     returnShipment: row.return_shipment || row.returnShipment || null,
     returnInspection: row.return_inspection || row.returnInspection || null,
     depositStatus: row.deposit_status || row.depositStatus || "holding",
@@ -1290,6 +1302,14 @@ export function StoreProvider({ children }) {
               dbPatch.outbound_shipment = {
                 courier: consolidatedPatch.outboundShipment.courier || "JNE",
                 number: consolidatedPatch.outboundShipment.number || "",
+                shipping_cost: Math.max(
+                  0,
+                  Number(
+                    consolidatedPatch.outboundShipment.shippingCost ??
+                      consolidatedPatch.outboundShipment.shipping_cost ??
+                      0
+                  )
+                ),
                 proof_url: consolidatedPatch.outboundShipment.proofUrl || consolidatedPatch.outboundShipment.proof_url || "",
                 proof_name: consolidatedPatch.outboundShipment.proofName || consolidatedPatch.outboundShipment.proof_name || "",
                 shipped_at: consolidatedPatch.outboundShipment.shippedAt || consolidatedPatch.outboundShipment.shipped_at || new Date().toISOString(),
@@ -1347,8 +1367,15 @@ export function StoreProvider({ children }) {
         }
         if (consolidatedPatch.depositStatus === "refunded" || consolidatedPatch.depositStatus === "penalized") {
           const depTotal = Number(existing?.totals?.deposit || 0);
+          const shipDed = Number(
+            consolidatedPatch.shippingDeduction ??
+              consolidatedPatch.outboundShipment?.shippingCost ??
+              existing?.shippingDeduction ??
+              existing?.outboundShipment?.shippingCost ??
+              0
+          );
           const pen = Number(consolidatedPatch.depositPenalty || 0);
-          const refundAmt = Math.max(0, depTotal - pen);
+          const refundAmt = Math.max(0, depTotal - shipDed - pen);
           if (refundAmt > 0) {
             recordPayment({
               orderId: id,
@@ -1505,8 +1532,9 @@ export function StoreProvider({ children }) {
         }
       },
 
-      updateOutboundShipment: async (orderId, { courier = "JNE", number = "", proofFile = null }) => {
+      updateOutboundShipment: async (orderId, { courier = "JNE", number = "", shippingCost = 0, proofFile = null }) => {
         const cleanNumber = String(number || "").trim().toUpperCase();
+        const cleanShippingCost = Math.max(0, Math.round(Number(shippingCost) || 0));
         if (!cleanNumber) {
           throw new Error("Nomor resi pengiriman wajib diisi.");
         }
@@ -1525,6 +1553,7 @@ export function StoreProvider({ children }) {
         const outboundPayload = {
           courier: courier || "JNE",
           number: cleanNumber,
+          shipping_cost: cleanShippingCost,
           proof_url: proofUrl,
           proof_name: proofName,
           shipped_at: shippedAtIso,
@@ -1548,10 +1577,12 @@ export function StoreProvider({ children }) {
           outboundShipment: {
             courier: courier || "JNE",
             number: cleanNumber,
+            shippingCost: cleanShippingCost,
             proofUrl,
             proofName,
             shippedAt: shippedAtIso,
           },
+          shippingDeduction: cleanShippingCost,
         };
         dispatch({ type: "order/update", id: orderId, patch });
         return patch.outboundShipment;

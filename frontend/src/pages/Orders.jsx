@@ -1039,14 +1039,56 @@ export default function Orders() {
                           <h5>Status Jaminan &amp; Pengembalian Deposit</h5>
                           {hasDeposit ? (
                             <>
-                              <p className="oc-box-sub">
-                                Nominal Deposit: <strong>{rupiah(o?.totals?.deposit ?? 0)}</strong>
-                                {depPenalty > 0 && (
-                                  <span style={{ color: "var(--maroon)", marginLeft: 6 }}>
-                                    (Denda/Kerusakan: {rupiah(depPenalty)})
-                                  </span>
-                                )}
-                              </p>
+                              {(() => {
+                                const depInit = Number(o?.totals?.deposit ?? 0);
+                                const shipDed = Math.max(0, Number(o?.shippingDeduction ?? o?.outboundShipment?.shippingCost ?? 0));
+                                const netRefund = Math.max(0, depInit - shipDed - depPenalty);
+                                return (
+                                  <div
+                                    style={{
+                                      margin: "6px 0 12px",
+                                      padding: "10px 12px",
+                                      background: "#fff",
+                                      borderRadius: 8,
+                                      border: "1px solid var(--border)",
+                                      fontSize: "0.84rem",
+                                      display: "grid",
+                                      gap: 4,
+                                    }}
+                                  >
+                                    <div style={{ display: "flex", justifyContent: "space-between" }}>
+                                      <span>Deposit Awal</span>
+                                      <strong>{rupiah(depInit)}</strong>
+                                    </div>
+                                    {isLuar && (
+                                      <div style={{ display: "flex", justifyContent: "space-between", color: "var(--maroon)" }}>
+                                        <span>Potongan Ongkir Ekspedisi</span>
+                                        <strong>{shipDed > 0 ? `-${rupiah(shipDed)}` : "Menunggu resi kirim"}</strong>
+                                      </div>
+                                    )}
+                                    {depPenalty > 0 && (
+                                      <div style={{ display: "flex", justifyContent: "space-between", color: "var(--maroon)" }}>
+                                        <span>Potongan Denda / Kerusakan</span>
+                                        <strong>-{rupiah(depPenalty)}</strong>
+                                      </div>
+                                    )}
+                                    <div
+                                      style={{
+                                        display: "flex",
+                                        justifyContent: "space-between",
+                                        paddingTop: 6,
+                                        marginTop: 4,
+                                        borderTop: "1px dashed var(--border)",
+                                        fontWeight: 700,
+                                        color: "var(--green)",
+                                      }}
+                                    >
+                                      <span>Sisa Refund ke Pelanggan</span>
+                                      <span>{rupiah(netRefund)}</span>
+                                    </div>
+                                  </div>
+                                );
+                              })()}
 
                               {/* Form & Ringkasan Rekening Refund Deposit */}
                               <div className="refund-summary-box" style={{ margin: "8px 0 14px", padding: "10px 12px", background: "var(--cream)", borderRadius: 8, fontSize: "0.85rem" }}>
@@ -1162,7 +1204,12 @@ export default function Orders() {
                                         title: "Bukti Transfer Refund Deposit",
                                         orderId: o.id,
                                         url: o.depositRefundProofUrl,
-                                        amount: Math.max(0, Number(o?.totals?.deposit || 0) - depPenalty),
+                                        amount: Math.max(
+                                          0,
+                                          Number(o?.totals?.deposit || 0) -
+                                            Math.max(0, Number(o?.shippingDeduction ?? o?.outboundShipment?.shippingCost ?? 0)) -
+                                            depPenalty
+                                        ),
                                         payMethod: o?.refund?.bank ? `Transfer ${o.refund.bank}` : "Transfer Refund",
                                         verified: true,
                                       })

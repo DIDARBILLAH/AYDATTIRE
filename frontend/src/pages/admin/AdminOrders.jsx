@@ -260,6 +260,10 @@ export default function AdminOrders() {
     const existing = orders.find((o) => o.id === orderId);
     const courier = cur.courier || existing?.outboundShipment?.courier || "JNE";
     const number = (cur.number ?? existing?.outboundShipment?.number ?? "").trim().toUpperCase();
+    const shippingCost = Math.max(
+      0,
+      Number(cur.shippingCost ?? existing?.outboundShipment?.shippingCost ?? existing?.shippingDeduction ?? 0) || 0
+    );
     const proofFile = cur.file || null;
 
     if (!number) {
@@ -272,10 +276,13 @@ export default function AdminOrders() {
       await updateOutboundShipment(orderId, {
         courier,
         number,
+        shippingCost,
         proofFile,
       });
       setOutboundEditMode((prev) => ({ ...prev, [orderId]: false }));
-      notify(`Resi pengiriman ${courier} (${number}) berhasil disimpan.`);
+      notify(
+        `Resi pengiriman ${courier} (${number}) & potongan ongkir ${rupiah(shippingCost)} berhasil disimpan.`
+      );
     } catch (err) {
       notify(err.message || "Gagal menyimpan resi pengiriman.");
     } finally {
@@ -538,7 +545,28 @@ export default function AdminOrders() {
                         <dt>Jaminan</dt>
                         <dd>
                           {hasDeposit ? (
-                            <strong>Deposit Uang ({rupiah(o.totals?.deposit || 0)})</strong>
+                            <div style={{ display: "grid", gap: 4 }}>
+                              <strong>Deposit Awal: {rupiah(o.totals?.deposit || 0)}</strong>
+                              {(() => {
+                                const depInit = Number(o.totals?.deposit || 0);
+                                const shipDed = Math.max(0, Number(o.shippingDeduction ?? o.outboundShipment?.shippingCost ?? 0));
+                                const penDed = Math.max(0, Number(o.depositPenalty || 0));
+                                const netRefund = Math.max(0, depInit - shipDed - penDed);
+                                return (
+                                  <div style={{ fontSize: "0.8rem", color: "var(--muted)", lineHeight: 1.45, background: "var(--cream, #faf7f2)", padding: "6px 8px", borderRadius: 6, border: "1px solid var(--border)" }}>
+                                    {isLuar && (
+                                      <div>Potongan Ongkir: <strong style={{ color: "var(--maroon)" }}>-{rupiah(shipDed)}</strong></div>
+                                    )}
+                                    {penDed > 0 && (
+                                      <div>Potongan Denda: <strong style={{ color: "var(--maroon)" }}>-{rupiah(penDed)}</strong></div>
+                                    )}
+                                    <div style={{ color: "var(--ink)", marginTop: 2 }}>
+                                      Sisa Refund ke Pelanggan: <strong style={{ color: "var(--green)" }}>{rupiah(netRefund)}</strong>
+                                    </div>
+                                  </div>
+                                );
+                              })()}
+                            </div>
                           ) : (
                             <span className="mini-pill info">Jaminan: Titip KTP Fisik di Butik</span>
                           )}
@@ -757,6 +785,10 @@ export default function AdminOrders() {
                                       courier:
                                         o.outboundShipment?.courier || "JNE",
                                       number: o.outboundShipment?.number || "",
+                                      shippingCost:
+                                        o.outboundShipment?.shippingCost ??
+                                        o.shippingDeduction ??
+                                        0,
                                       file: null,
                                     },
                                   }));
@@ -766,8 +798,15 @@ export default function AdminOrders() {
                                   }));
                                 }}
                               >
-                                Ubah Resi
+                                Ubah Resi &amp; Ongkir
                               </button>
+                            </div>
+                            <div style={{ marginTop: 6, fontSize: "0.8rem", color: "var(--muted)" }}>
+                              Potongan Ongkir Ekspedisi:{" "}
+                              <strong style={{ color: "var(--maroon)" }}>
+                                {rupiah(o.outboundShipment?.shippingCost ?? o.shippingDeduction ?? 0)}
+                              </strong>{" "}
+                              (dipotong dari deposit)
                             </div>
                           </div>
                         ) : (
@@ -830,6 +869,41 @@ export default function AdminOrders() {
                                   }))
                                 }
                                 style={{
+                                  padding: "6px 10px",
+                                  fontSize: "0.82rem",
+                                  borderRadius: 6,
+                                  border: "1px solid var(--line)",
+                                }}
+                              />
+                            </div>
+                            <div>
+                              <label
+                                htmlFor={`ship-cost-${o.id}`}
+                                style={{ display: "block", fontSize: "0.78rem", fontWeight: 600, marginBottom: 4 }}
+                              >
+                                Potongan Ongkir Ekspedisi (Rp) <small className="muted-dark">(dipotong dari deposit)</small>
+                              </label>
+                              <input
+                                id={`ship-cost-${o.id}`}
+                                type="number"
+                                min="0"
+                                step="1000"
+                                placeholder="Contoh: 25000"
+                                value={
+                                  outboundForm[o.id]?.shippingCost ??
+                                  (o.outboundShipment?.shippingCost ?? o.shippingDeduction ?? "")
+                                }
+                                onChange={(e) =>
+                                  setOutboundForm((prev) => ({
+                                    ...prev,
+                                    [o.id]: {
+                                      ...(prev[o.id] || {}),
+                                      shippingCost: e.target.value,
+                                    },
+                                  }))
+                                }
+                                style={{
+                                  width: "100%",
                                   padding: "6px 10px",
                                   fontSize: "0.82rem",
                                   borderRadius: 6,
@@ -1478,8 +1552,24 @@ export default function AdminOrders() {
                   placeholder="0 jika kondisi aman"
                   style={{ width: "100%", padding: "8px 12px", borderRadius: 6, border: "1px solid var(--line)" }}
                 />
-                <small style={{ color: "var(--muted)" }}>
-                  Deposit klien: {rupiah(inspectionModal.order.totals?.deposit || 0)}. Sisa dikembalikan: {rupiah(Math.max(0, (inspectionModal.order.totals?.deposit || 0) - Number(inspectionModal.penalty || 0)))}
+                <small style={{ color: "var(--muted)", display: "block", marginTop: 4, lineHeight: 1.5 }}>
+                  Deposit awal: <strong>{rupiah(inspectionModal.order.totals?.deposit || 0)}</strong>
+                  {Number(inspectionModal.order.shippingDeduction ?? inspectionModal.order.outboundShipment?.shippingCost ?? 0) > 0 && (
+                    <> · Potongan ongkir: <strong style={{ color: "var(--maroon)" }}>-{rupiah(Number(inspectionModal.order.shippingDeduction ?? inspectionModal.order.outboundShipment?.shippingCost ?? 0))}</strong></>
+                  )}
+                  {" "}· Potongan denda: <strong style={{ color: "var(--maroon)" }}>-{rupiah(Number(inspectionModal.penalty || 0))}</strong>
+                  <br />
+                  Sisa refund bersih ke pelanggan:{" "}
+                  <strong style={{ color: "var(--green)" }}>
+                    {rupiah(
+                      Math.max(
+                        0,
+                        Number(inspectionModal.order.totals?.deposit || 0) -
+                          Number(inspectionModal.order.shippingDeduction ?? inspectionModal.order.outboundShipment?.shippingCost ?? 0) -
+                          Number(inspectionModal.penalty || 0)
+                      )
+                    )}
+                  </strong>
                 </small>
               </div>
 
