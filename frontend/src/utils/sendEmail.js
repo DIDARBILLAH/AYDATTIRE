@@ -13,33 +13,33 @@ const ORDER_TEMPLATE_ID = import.meta.env.VITE_EMAILJS_TEMPLATE_ID?.trim() || ""
 const FITTING_TEMPLATE_ID = import.meta.env.VITE_EMAILJS_FITTING_TEMPLATE_ID?.trim() || "";
 const PUBLIC_KEY = import.meta.env.VITE_EMAILJS_PUBLIC_KEY?.trim() || "";
 
+const origin =
+  typeof window !== "undefined" && window.location?.origin
+    ? window.location.origin
+    : "https://aydattire.vercel.app";
+
 export const isEmailJsConfigured = Boolean(
   SERVICE_ID && (ORDER_TEMPLATE_ID || FITTING_TEMPLATE_ID) && PUBLIC_KEY
 );
 
-function getBaseUrl() {
-  return typeof window !== "undefined" && window.location?.origin
-    ? window.location.origin
-    : "https://aydattire.vercel.app";
-}
-
 /**
  * Fungsi generik mengirim email via EmailJS dengan fallback aman.
+ * Memakai templateId secara ketat tanpa mencampur template sewa & template fitting.
  */
-export async function sendEmailNotification(templateParams = {}, templateIdOverride = "") {
+export async function sendEmailNotification(templateParams = {}, templateId = ORDER_TEMPLATE_ID) {
   const toEmail = String(templateParams.to_email || templateParams.email || "").trim();
   if (!toEmail || !/^\S+@\S+\.\S+$/.test(toEmail)) {
     return { sent: false, skipped: true, reason: "Alamat email pelanggan kosong atau tidak valid." };
   }
 
-  const targetTemplateId = String(templateIdOverride || ORDER_TEMPLATE_ID || "").trim();
+  const targetTemplateId = String(templateId || "").trim();
 
   if (!SERVICE_ID || !targetTemplateId || !PUBLIC_KEY) {
     console.info(
       "[AYDATTIRE EmailJS] Konfigurasi EmailJS belum lengkap di .env. Email dilewati secara aman.",
       { to: toEmail, templateId: targetTemplateId || "(kosong)", subject: templateParams.subject }
     );
-    return { sent: false, skipped: true, reason: "EmailJS belum dikonfigurasi di .env." };
+    return { sent: false, skipped: true, reason: "Konfigurasi EmailJS / Template ID belum diisi di .env." };
   }
 
   try {
@@ -68,16 +68,14 @@ export async function sendOrderInvoiceEmail(order) {
     return { sent: false, skipped: true, reason: "Email pelanggan tidak diisi." };
   }
 
-  const baseUrl = getBaseUrl();
   const orderCode = String(order.id || "").trim();
-  const trackUrl = orderCode
-    ? `${baseUrl}/pesanan?code=${encodeURIComponent(orderCode)}`
-    : `${baseUrl}/pesanan`;
-  const payUrl = orderCode ? `${baseUrl}/pembayaran/${encodeURIComponent(orderCode)}` : `${baseUrl}/pesanan`;
+  const trackUrl = `${origin}/pesanan`;
+  const payUrl = orderCode ? `${origin}/pembayaran/${encodeURIComponent(orderCode)}` : `${origin}/pesanan`;
 
-  const itemsSummary = (order.items || [])
-    .map((it) => `• ${it.name} (Ukuran ${it.size}) — ${rupiah(it.price)}`)
-    .join("\n") || "-";
+  const itemsSummary =
+    (order.items || [])
+      .map((it) => `• ${it.name} (Ukuran ${it.size}) — ${rupiah(it.price)}`)
+      .join("\n") || "-";
 
   const serviceType =
     order.type === "luar_kota"
@@ -143,18 +141,15 @@ export async function sendOrderInvoiceEmail(order) {
 
 /**
  * Mengirim email konfirmasi Jadwal Fitting + Kode Fitting + Kode Rahasia (PIN) + link pelacakan.
- * Wajib menggunakan VITE_EMAILJS_FITTING_TEMPLATE_ID (tidak fallback ke template sewa jika sudah diisi).
+ * Wajib menggunakan VITE_EMAILJS_FITTING_TEMPLATE_ID (tidak memakai VITE_EMAILJS_TEMPLATE_ID).
  */
 export async function sendFittingConfirmationEmail(fitting) {
   if (!fitting?.email) {
     return { sent: false, skipped: true, reason: "Email pelanggan tidak diisi." };
   }
 
-  const baseUrl = getBaseUrl();
   const fittingCode = String(fitting.code || "").trim();
-  const trackUrl = fittingCode
-    ? `${baseUrl}/fitting?code=${encodeURIComponent(fittingCode)}`
-    : `${baseUrl}/fitting`;
+  const trackUrl = `${origin}/fitting`;
 
   const secretPin = fitting.secretPin || fitting.secret_pin || "-";
   const customerName = fitting.customerName || fitting.customer_name || "Pelanggan AYDATTIRE";
@@ -162,7 +157,7 @@ export async function sendFittingConfirmationEmail(fitting) {
   const fittingDate = rawDate ? fmtDateLong(rawDate) : "-";
   const fittingTime = fitting.fittingTime || fitting.fitting_time || "-";
   const category = fitting.category || "Konsultasi di butik";
-  const notes = fitting.notes || "-";
+  const notes = fitting.notes && String(fitting.notes).trim() ? String(fitting.notes).trim() : "-";
 
   const summary = [
     `KONFIRMASI JADWAL FITTING AYDATTIRE`,
@@ -181,8 +176,6 @@ export async function sendFittingConfirmationEmail(fitting) {
     trackUrl,
   ].join("\n");
 
-  const fittingTemplateId = FITTING_TEMPLATE_ID || ORDER_TEMPLATE_ID;
-
   return sendEmailNotification(
     {
       to_email: fitting.email,
@@ -196,12 +189,9 @@ export async function sendFittingConfirmationEmail(fitting) {
       track_url: trackUrl,
       // Field tambahan untuk kompatibilitas mundur
       tracking_url: trackUrl,
-      order_code: fittingCode,
-      event_date: fittingDate,
       subject: `[AYDATTIRE] Konfirmasi Jadwal Fitting ${fittingCode} & PIN Rahasia`,
-      type_label: "Konfirmasi Jadwal Fitting",
       message: summary,
     },
-    fittingTemplateId
+    FITTING_TEMPLATE_ID
   );
 }
