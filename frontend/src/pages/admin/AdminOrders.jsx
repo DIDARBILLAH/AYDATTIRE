@@ -52,6 +52,7 @@ export default function AdminOrders() {
   const {
     state,
     updateOrder,
+    uploadFile,
     verifyBalancePayment,
     updateOutboundShipment,
     refreshOrders,
@@ -145,11 +146,17 @@ export default function AdminOrders() {
 
   const handleSaveInspection = async () => {
     if (!inspectionModal) return;
-    const { order, cleanFabric, trimsIntact, accessoriesComplete, penalty, notes } = inspectionModal;
+    const { order, cleanFabric, trimsIntact, accessoriesComplete, penalty, notes, refundProofFile } = inspectionModal;
     setSavingId(order.id);
     try {
       const penaltyNum = Math.max(0, Number(penalty) || 0);
       const nextDepStatus = penaltyNum > 0 ? "penalized" : "refunded";
+      let refundProofUrl = order.depositRefundProofUrl || null;
+      if (refundProofFile && typeof uploadFile === "function") {
+        const up = await uploadFile(refundProofFile, "refunds", `${order.id}-refund`);
+        refundProofUrl = up?.url || up?.publicUrl || refundProofUrl;
+      }
+
       await updateOrder(order.id, {
         returnInspection: {
           cleanFabric: Boolean(cleanFabric),
@@ -161,8 +168,11 @@ export default function AdminOrders() {
         },
         depositPenalty: penaltyNum,
         depositStatus: nextDepStatus,
+        depositRefundProofUrl: refundProofUrl,
         bookingStatus: "completed",
-        paymentStatus: penaltyNum > 0 ? "partially_refunded" : "refunded",
+        paymentStatus: order.security === "deposit"
+          ? (penaltyNum > 0 ? "partially_refunded" : "refunded")
+          : "paid",
       });
       notify(`Inspeksi barang ${order.id} selesai. Status deposit diubah ke "${nextDepStatus === 'penalized' ? 'Dipotong Denda' : 'Deposit Dikembalikan'}".`);
       setInspectionModal(null);
@@ -1210,12 +1220,33 @@ export default function AdminOrders() {
                               accessoriesComplete: o.returnInspection?.accessoriesComplete ?? true,
                               penalty: o.depositPenalty || 0,
                               notes: o.returnInspection?.inspectorNotes || "",
+                              refundProofFile: null,
                             })
                           }
                         >
                           <span className="material-symbols-rounded">verified_user</span>
                           <span>{o.returnInspection ? "Lihat / Edit Hasil QC & Denda" : "Form Inspeksi QC Barang"}</span>
                         </button>
+                        {o.depositRefundProofUrl && (
+                          <button
+                            type="button"
+                            className="btn btn-outline btn-sm"
+                            style={{ width: "100%", marginTop: 6, justifyContent: "center" }}
+                            onClick={() =>
+                              openProofModal({
+                                title: "Bukti Transfer Refund Deposit",
+                                orderId: o.id,
+                                url: o.depositRefundProofUrl,
+                                name: `Refund-${o.id}`,
+                                amount: Math.max(0, Number(o.totals?.deposit || 0) - Number(o.depositPenalty || 0)),
+                                payMethod: o.refund?.bank ? `Transfer ${o.refund.bank}` : "Transfer Refund",
+                              })
+                            }
+                          >
+                            <span className="material-symbols-rounded">receipt_long</span>
+                            <span>Lihat Bukti Refund Deposit</span>
+                          </button>
+                        )}
                       </div>
                     )}
 
@@ -1487,6 +1518,30 @@ export default function AdminOrders() {
                   style={{ width: "100%", padding: "8px 12px", borderRadius: 6, border: "1px solid var(--line)", fontSize: "0.88rem" }}
                 />
               </div>
+
+              {inspectionModal.order.security === "deposit" && (
+                <div>
+                  <label style={{ fontSize: "0.85rem", fontWeight: 600, display: "block", marginBottom: 4 }}>
+                    Upload Bukti Transfer Refund Deposit <small className="muted-dark">(opsional)</small>
+                  </label>
+                  <input
+                    type="file"
+                    accept="image/*,application/pdf"
+                    onChange={(e) =>
+                      setInspectionModal((prev) => ({
+                        ...prev,
+                        refundProofFile: e.target.files?.[0] || null,
+                      }))
+                    }
+                    style={{ width: "100%", fontSize: "0.85rem" }}
+                  />
+                  {inspectionModal.order.depositRefundProofUrl && !inspectionModal.refundProofFile && (
+                    <small style={{ color: "var(--green)", display: "block", marginTop: 4 }}>
+                      ✓ Bukti refund sudah pernah diunggah sebelumnya.
+                    </small>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="modal-actions" style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>

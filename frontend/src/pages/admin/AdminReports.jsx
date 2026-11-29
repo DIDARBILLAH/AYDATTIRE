@@ -84,6 +84,8 @@ export default function AdminReports() {
     addExpense,
     deleteExpense,
     saveMonthlyTarget,
+    auditLogs,
+    refreshAuditLogs,
   } = useStore();
 
   const [reportType, setReportType] = useState("orders"); // "orders" | "deposits" | "products" | "expenses"
@@ -210,8 +212,30 @@ export default function AdminReports() {
     });
   }, [products, catFilter]);
 
+  const AUDIT_HEADERS = [
+    { key: "no", label: "No" },
+    { key: "waktu", label: "Waktu" },
+    { key: "aktor", label: "Admin / Aktor" },
+    { key: "aksi", label: "Aksi" },
+    { key: "entitas", label: "Entitas & ID" },
+    { key: "detail", label: "Ringkasan Perubahan" },
+  ];
+
   // Ringkasan Statistik Laporan
   const summaryStats = useMemo(() => {
+    if (reportType === "audit") {
+      const logs = Array.isArray(auditLogs) ? auditLogs : [];
+      const orderActions = logs.filter((l) => l.entity_type === "order").length;
+      const financeActions = logs.filter((l) => ["expense", "monthly_target"].includes(l.entity_type)).length;
+      const actors = new Set(logs.map((l) => l.user_email).filter(Boolean)).size;
+      return [
+        { label: "Total Aktivitas Tercatat", value: `${logs.length} Log` },
+        { label: "Aksi Pesanan & QC", value: `${orderActions} Aksi` },
+        { label: "Aksi Keuangan & Target", value: `${financeActions} Aksi` },
+        { label: "Admin / Staf Aktif", value: `${actors || 1} Akun` },
+      ];
+    }
+
     if (reportType === "expenses") {
       const totalExp = (expenses || []).reduce((s, e) => s + Number(e.amount || 0), 0);
       const laundryExp = (expenses || []).filter(e => e.category_name?.toLowerCase().includes("laundry")).reduce((s, e) => s + Number(e.amount || 0), 0);
@@ -280,7 +304,7 @@ export default function AdminReports() {
       { label: "Total Kas Diterima", value: rupiah(totalKasMasuk) },
       { label: "Sisa Pelunasan / Piutang", value: rupiah(totalPiutang) },
     ];
-  }, [reportType, filteredOrders, filteredProducts, expenses, monthlyTarget]);
+  }, [reportType, filteredOrders, filteredProducts, expenses, monthlyTarget, auditLogs]);
 
   const activeHeaders =
     reportType === "products"
@@ -289,9 +313,29 @@ export default function AdminReports() {
       ? DEPOSIT_HEADERS
       : reportType === "expenses"
       ? EXPENSE_HEADERS
+      : reportType === "audit"
+      ? AUDIT_HEADERS
       : ORDER_HEADERS;
 
   const activeRows = useMemo(() => {
+    if (reportType === "audit") {
+      return (auditLogs || []).map((l, idx) => ({
+        id: l.id || idx,
+        no: idx + 1,
+        waktu: l.created_at
+          ? new Date(l.created_at).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" })
+          : "-",
+        aktor: l.user_email || "admin",
+        aksi: l.action || "-",
+        entitas: `${l.entity_type || "-"}${l.entity_id ? ` #${l.entity_id}` : ""}`,
+        detail: l.details
+          ? Object.entries(l.details)
+              .filter(([, v]) => v !== undefined && v !== null && v !== "")
+              .map(([k, v]) => `${k}: ${v}`)
+              .join(" · ")
+          : "-",
+      }));
+    }
     if (reportType === "products") {
       return buildProductReportRows(filteredProducts, getCategoryLabel);
     }
@@ -306,7 +350,7 @@ export default function AdminReports() {
       }));
     }
     return buildOrderReportRows(filteredOrders);
-  }, [reportType, filteredProducts, filteredOrders, expenses, today, getCategoryLabel]);
+  }, [reportType, filteredProducts, filteredOrders, expenses, auditLogs, today, getCategoryLabel]);
 
   const reportMeta = useMemo(() => {
     const titles = {
@@ -314,6 +358,7 @@ export default function AdminReports() {
       deposits: "Laporan Jaminan Deposit & Pengembalian Dana",
       products: "Laporan Inventaris & Katalog Busana AYDATTIRE",
       expenses: "Laporan Pengeluaran Toko & Target Bulanan",
+      audit: "Audit Log Aktivitas & Keamanan Admin",
     };
     const presetLabels = {
       all: "Semua Periode",
@@ -325,7 +370,9 @@ export default function AdminReports() {
     return {
       title: titles[reportType] || titles.orders,
       subtitle:
-        reportType === "expenses"
+        reportType === "audit"
+          ? `Jejak Perubahan Status, Verifikasi Pembayaran, QC Deposit & Keuangan`
+          : reportType === "expenses"
           ? `Pencatatan Biaya Laundry & Operasional Butik`
           : reportType === "products"
           ? `Kategori: ${catFilter === "semua" ? "Semua Kategori" : getCategoryLabel(catFilter)}`
@@ -419,12 +466,16 @@ export default function AdminReports() {
             { id: "deposits", label: "Jaminan & Refund Deposit", icon: "currency_exchange" },
             { id: "products", label: "Inventaris Katalog Kebaya", icon: "inventory_2" },
             { id: "expenses", label: "Pengeluaran & Target Toko", icon: "payments" },
+            { id: "audit", label: "Audit Log Admin", icon: "history" },
           ].map((tab) => (
             <button
               key={tab.id}
               type="button"
               className={`admin-report-tab ${reportType === tab.id ? "active" : ""}`}
-              onClick={() => setReportType(tab.id)}
+              onClick={() => {
+                setReportType(tab.id);
+                if (tab.id === "audit") refreshAuditLogs?.();
+              }}
             >
               <span className="material-symbols-rounded">{tab.icon}</span>
               <span>{tab.label}</span>

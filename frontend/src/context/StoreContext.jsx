@@ -11,6 +11,7 @@ const ADMIN_SESSION_KEY = "aydattire:admin:v1";
 const EXPENSES_KEY = "aydattire:expenses:v1";
 const TARGETS_KEY = "aydattire:targets:v1";
 const FITTINGS_KEY = "aydattire:fittings:v1";
+const AUDIT_LOGS_KEY = "aydattire:audit_logs:v1";
 export const SCHEDULE_FILTER_SESSION_KEY = "ayd_schedule_filter";
 export const SCHEDULE_PROMPTED_KEY = "ayd_schedule_prompted";
 export const SCHEDULE_MODAL_DISMISSED_KEY = SCHEDULE_PROMPTED_KEY;
@@ -44,6 +45,17 @@ function loadLocalExpenses() {
 function loadLocalFittings() {
   try {
     const raw = localStorage.getItem(FITTINGS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {}
+  return [];
+}
+
+function loadLocalAuditLogs() {
+  try {
+    const raw = localStorage.getItem(AUDIT_LOGS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) return parsed;
@@ -391,6 +403,97 @@ export function StoreProvider({ children }) {
   const [fittings, setFittings] = useState(loadLocalFittings);
   const [loadingFittings, setLoadingFittings] = useState(isSupabaseConfigured);
 
+  // Modul Audit Log Keamanan Admin (public.audit_logs — Blueprint Bab 13)
+  const [auditLogs, setAuditLogs] = useState(loadLocalAuditLogs);
+  const [loadingAuditLogs, setLoadingAuditLogs] = useState(false);
+
+  const refreshAuditLogs = useCallback(async () => {
+    if (!supabase) return loadLocalAuditLogs();
+    setLoadingAuditLogs(true);
+    try {
+      const { data, error } = await supabase
+        .from("audit_logs")
+        .select("*")
+        .order("created_at", { ascending: false })
+        .limit(100);
+      if (!error && Array.isArray(data)) {
+        setAuditLogs(data);
+        try {
+          localStorage.setItem(AUDIT_LOGS_KEY, JSON.stringify(data));
+        } catch {}
+        return data;
+      }
+    } catch {
+      // fallback lokal
+    } finally {
+      setLoadingAuditLogs(false);
+    }
+    return loadLocalAuditLogs();
+  }, []);
+
+  const recordAuditLog = useCallback(
+    async ({ action, entityType, entityId = null, details = null }) => {
+      const entry = {
+        id: Date.now() + Math.floor(Math.random() * 1000),
+        user_email: adminUser?.email || "system",
+        action: String(action || "UPDATE"),
+        entity_type: String(entityType || "system"),
+        entity_id: entityId ? String(entityId) : null,
+        details: details || null,
+        created_at: new Date().toISOString(),
+      };
+
+      setAuditLogs((prev) => {
+        const next = [entry, ...prev].slice(0, 150);
+        try {
+          localStorage.setItem(AUDIT_LOGS_KEY, JSON.stringify(next));
+        } catch {}
+        return next;
+      });
+
+      if (supabase) {
+        supabase
+          .from("audit_logs")
+          .insert({
+            user_email: entry.user_email,
+            action: entry.action,
+            entity_type: entry.entity_type,
+            entity_id: entry.entity_id,
+            details: entry.details,
+          })
+          .catch(() => {});
+      }
+      return entry;
+    },
+    [adminUser]
+  );
+
+  const recordPayment = useCallback(
+    async ({ orderId, paymentType, amount, paymentMethod, proofUrl = null, status = "verified", notes = null }) => {
+      const cleanAmount = Math.max(0, Math.round(Number(amount) || 0));
+      if (!orderId || !cleanAmount) return null;
+      if (supabase) {
+        try {
+          await supabase.from("payments").insert({
+            order_id: orderId,
+            payment_type: paymentType || "dp",
+            amount: cleanAmount,
+            payment_method: paymentMethod || "Transfer Manual",
+            proof_url: proofUrl || null,
+            status,
+            verified_by: adminUser?.email || "Admin",
+            notes,
+            paid_at: new Date().toISOString(),
+          });
+        } catch {
+          // abaikan jika tabel belum dimigrasi
+        }
+      }
+      return true;
+    },
+    [adminUser]
+  );
+
   const refreshFittings = useCallback(async () => {
     if (!supabase) {
       setLoadingFittings(false);
@@ -457,7 +560,8 @@ export function StoreProvider({ children }) {
     refreshExpenses();
     refreshMonthlyTarget();
     refreshFittings();
-  }, [refreshExpenses, refreshMonthlyTarget, refreshFittings]);
+    refreshAuditLogs();
+  }, [refreshExpenses, refreshMonthlyTarget, refreshFittings, refreshAuditLogs]);
 
   const claimMyOrderId = useCallback((orderId) => {
     if (!orderId) return;
@@ -1185,6 +1289,59 @@ export function StoreProvider({ children }) {
           }
         }
         dispatch({ type: "order/update", id, patch: consolidatedPatch });
+
+        // Catat transaksi ke tabel payments & audit_logs sesuai Blueprint
+        if (consolidatedPatch.status === "paid" && existing?.status === "pending") {
+          recordPayment({
+            orderId: id,
+            paymentType: existing?.payment === "dp" ? "dp" : "full",
+            amount: existing?.totals?.payNow || 0,
+            paymentMethod: consolidatedPatch.payMethod || existing?.payMethod || "Transfer Manual",
+            proofUrl: consolidatedPatch.proofUrl || existing?.proofUrl || null,
+            notes: existing?.payment === "dp" ? "Verifikasi pembayaran DP" : "Verifikasi pembayaran Lunas",
+          });
+        }
+        if (consolidatedPatch.depositStatus === "refunded" || consolidatedPatch.depositStatus === "penalized") {
+          const depTotal = Number(existing?.totals?.deposit || 0);
+          const pen = Number(consolidatedPatch.depositPenalty || 0);
+          const refundAmt = Math.max(0, depTotal - pen);
+          if (refundAmt > 0) {
+            recordPayment({
+              orderId: id,
+              paymentType: "deposit_refund",
+              amount: refundAmt,
+              paymentMethod: existing?.refund?.bank ? `Transfer ${existing.refund.bank}` : "Transfer Refund",
+              proofUrl: consolidatedPatch.depositRefundProofUrl || null,
+              notes: "Pengembalian sisa deposit pasca inspeksi QC",
+            });
+          }
+          if (pen > 0) {
+            recordPayment({
+              orderId: id,
+              paymentType: "penalty",
+              amount: pen,
+              paymentMethod: "Potongan Deposit",
+              notes: consolidatedPatch.returnInspection?.inspectorNotes || "Potongan denda inspeksi QC",
+            });
+          }
+        }
+        if (adminUser) {
+          recordAuditLog({
+            action: consolidatedPatch.returnInspection
+              ? "INSPEKSI_QC_DEPOSIT"
+              : consolidatedPatch.bookingStatus
+              ? `UBAH_STATUS_${String(consolidatedPatch.bookingStatus).toUpperCase()}`
+              : "UPDATE_PESANAN",
+            entityType: "order",
+            entityId: id,
+            details: {
+              bookingStatus: consolidatedPatch.bookingStatus || existing?.bookingStatus,
+              paymentStatus: consolidatedPatch.paymentStatus || existing?.paymentStatus,
+              depositStatus: consolidatedPatch.depositStatus || existing?.depositStatus,
+              depositPenalty: consolidatedPatch.depositPenalty,
+            },
+          });
+        }
       },
 
       uploadBalanceProof: async (orderId, file, payMethod = "Transfer Manual") => {
@@ -1283,6 +1440,20 @@ export function StoreProvider({ children }) {
             balanceMethod: updatedMethod,
           };
           dispatch({ type: "order/update", id: orderId, patch });
+          recordPayment({
+            orderId,
+            paymentType: "balance",
+            amount: existing?.totals?.payLater || 0,
+            paymentMethod: updatedMethod,
+            proofUrl: existing?.balanceProofUrl || null,
+            notes: "Verifikasi pelunasan sisa tagihan H-1",
+          });
+          recordAuditLog({
+            action: "VERIFIKASI_PELUNASAN",
+            entityType: "order",
+            entityId: orderId,
+            details: { method: updatedMethod, amount: existing?.totals?.payLater || 0 },
+          });
           return patch;
         } catch (err) {
           console.error("[StoreContext] verifyBalancePayment error:", err);
@@ -1801,6 +1972,11 @@ export function StoreProvider({ children }) {
       monthlyTarget,
       refreshExpenses,
       refreshMonthlyTarget,
+      auditLogs,
+      loadingAuditLogs,
+      refreshAuditLogs,
+      recordAuditLog,
+      recordPayment,
 
       addExpense: async ({ categoryName, amount, description, receiptUrl, expenseDate }) => {
         const cleanAmount = Math.max(0, Number(amount) || 0);
@@ -1845,6 +2021,12 @@ export function StoreProvider({ children }) {
           } catch {}
           return next;
         });
+        recordAuditLog({
+          action: "TAMBAH_PENGELUARAN",
+          entityType: "expense",
+          entityId: newExp.id,
+          details: { category: newExp.category_name, amount: newExp.amount, description: newExp.description },
+        });
         return newExp;
       },
 
@@ -1886,6 +2068,12 @@ export function StoreProvider({ children }) {
         try {
           localStorage.setItem(TARGETS_KEY, JSON.stringify(updated));
         } catch {}
+        recordAuditLog({
+          action: "UBAH_TARGET_BULANAN",
+          entityType: "monthly_target",
+          entityId: `${updated.year}-${updated.month}`,
+          details: { revenue_target: updated.revenue_target, booking_target: updated.booking_target },
+        });
         return updated;
       },
 
@@ -1922,6 +2110,11 @@ export function StoreProvider({ children }) {
     fittings,
     loadingFittings,
     refreshFittings,
+    auditLogs,
+    loadingAuditLogs,
+    refreshAuditLogs,
+    recordAuditLog,
+    recordPayment,
   ]);
 
   return <StoreCtx.Provider value={api}>{children}</StoreCtx.Provider>;

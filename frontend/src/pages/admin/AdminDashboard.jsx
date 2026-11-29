@@ -40,28 +40,47 @@ export default function AdminDashboard() {
       : o,
   );
 
-  // 1. Total Pendapatan Diterima (dari pesanan terkonfirmasi/aktif/dikembalikan/selesai)
+  // 1. Pendapatan Sewa Murni (Pemisahan Akuntansi Mutlak: Deposit adalah Kewajiban/Liability, BUKAN Omzet!)
   const confirmedOrders = orders.filter((o) =>
     ["paid", "active", "returned", "completed"].includes(o?.status),
   );
   const totalRevenue = confirmedOrders.reduce((sum, o) => {
-    const rev =
-      o?.status === "completed"
-        ? Number(o?.totals?.subtotal || o?.totals?.grandTotal || 0)
-        : Number(o?.totals?.payNow || 0);
-    return sum + rev;
+    const subtotal = Number(o?.totals?.subtotal ?? o?.totals?.rental ?? 0);
+    if (o?.payment === "full" || o?.balanceVerified || o?.status === "completed") {
+      return sum + subtotal;
+    }
+    // Skema DP belum lunas: kas masuk sewa murni = payNow (maksimal sebesar subtotal, tanpa deposit)
+    const payNow = Number(o?.totals?.payNow || 0);
+    return sum + Math.min(subtotal, payNow);
   }, 0);
+
+  // Total Denda Kerusakan/Telat yang Dipotong dari Deposit (Pendapatan Lain-lain)
+  const totalPenalties = confirmedOrders.reduce(
+    (sum, o) => sum + Math.max(0, Number(o?.depositPenalty || 0)),
+    0,
+  );
+
+  // Total Titipan Deposit Aktif (Kewajiban / Liability — Terpisah dari Omzet)
+  const holdingDeposits = confirmedOrders.filter(
+    (o) => o?.security === "deposit" && !["refunded", "penalized"].includes(o?.depositStatus),
+  );
+  const totalDepositLiability = holdingDeposits.reduce(
+    (s, o) => s + Number(o?.totals?.deposit || 0),
+    0,
+  );
 
   // 2. Total Pengeluaran Operasional Toko (Blueprint Bab 11 & 12)
   const safeExpenses = Array.isArray(expenses) ? expenses : [];
   const totalExpenses = safeExpenses.reduce((sum, e) => sum + Number(e?.amount || 0), 0);
 
-  // 3. Laba Operasional Sederhana (Kas Diterima - Pengeluaran Tercatat)
-  const operationalProfit = totalRevenue - totalExpenses;
+  // 3. Laba Operasional Riil (Pendapatan Sewa Murni + Denda - Pengeluaran Tercatat)
+  const operationalProfit = totalRevenue + totalPenalties - totalExpenses;
 
-  // 4. Target Omzet Bulanan
+  // 4. Target Omzet & Booking Bulanan
   const targetRevenue = Number(monthlyTarget?.revenue_target || 15000000);
+  const targetBookings = Number(monthlyTarget?.booking_target || 25);
   const targetPct = targetRevenue > 0 ? Math.min(999, Math.round((totalRevenue / targetRevenue) * 100)) : 0;
+  const bookingPct = targetBookings > 0 ? Math.min(999, Math.round((confirmedOrders.length / targetBookings) * 100)) : 0;
 
   // 5. Pesanan Aktif (Terkonfirmasi, Sedang Disewa, atau Dikembalikan dalam proses inspeksi)
   const activeOrdersCount = orders.filter((o) =>
@@ -79,12 +98,9 @@ export default function AdminDashboard() {
   const totalProducts = safeProducts.length;
   const availableProducts = safeProducts.filter((p) => !p?.booked).length;
 
-  // Jadwal Operasional Hari Ini & Deposit Tertahan
+  // Jadwal Operasional Hari Ini
   const pickupToday = confirmedOrders.filter((o) => o?.tglAmbil === today);
   const returnToday = confirmedOrders.filter((o) => o?.tglKembali === today);
-  const holdingDeposits = confirmedOrders.filter(
-    (o) => o?.security === "deposit" && o?.depositStatus !== "refunded",
-  );
 
   const recentOrders = orders.slice(0, 6);
   const safeFittings = Array.isArray(fittings) ? fittings : [];
@@ -135,14 +151,27 @@ export default function AdminDashboard() {
       <div className="admin-stats-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))" }}>
         <div className="admin-stat-card">
           <div className="asc-top">
-            <span className="asc-label">Total Kas Diterima</span>
+            <span className="asc-label">Pendapatan Sewa Murni</span>
             <span className="asc-icon gold">
               <span className="material-symbols-rounded">payments</span>
             </span>
           </div>
           <strong className="asc-value">{rupiah(totalRevenue)}</strong>
           <small className="asc-sub">
-            {confirmedOrders.length} transaksi sewa terkonfirmasi
+            {confirmedOrders.length} transaksi (tidak termasuk deposit)
+          </small>
+        </div>
+
+        <div className="admin-stat-card">
+          <div className="asc-top">
+            <span className="asc-label">Titipan Deposit (Kewajiban)</span>
+            <span className="asc-icon maroon">
+              <span className="material-symbols-rounded">account_balance_wallet</span>
+            </span>
+          </div>
+          <strong className="asc-value">{rupiah(totalDepositLiability)}</strong>
+          <small className="asc-sub">
+            {holdingDeposits.length} deposit aktif ditahan (bukan omzet)
           </small>
         </div>
 
@@ -161,7 +190,7 @@ export default function AdminDashboard() {
 
         <div className="admin-stat-card">
           <div className="asc-top">
-            <span className="asc-label">Laba Bersih Sederhana</span>
+            <span className="asc-label">Laba Operasional Riil</span>
             <span className="asc-icon green">
               <span className="material-symbols-rounded">trending_up</span>
             </span>
@@ -169,7 +198,9 @@ export default function AdminDashboard() {
           <strong className="asc-value" style={{ color: operationalProfit >= 0 ? "var(--green)" : "var(--maroon)" }}>
             {rupiah(operationalProfit)}
           </strong>
-          <small className="asc-sub">Kas masuk dikurangi biaya tercatat</small>
+          <small className="asc-sub">
+            Sewa murni{totalPenalties > 0 ? ` + denda ${rupiah(totalPenalties)}` : ""} dikurangi biaya
+          </small>
         </div>
 
         <div className="admin-stat-card">
@@ -180,30 +211,22 @@ export default function AdminDashboard() {
             </span>
           </div>
           <strong className="asc-value">{targetPct}%</strong>
+          <div style={{ height: 6, borderRadius: 99, background: "#ece7df", overflow: "hidden", margin: "6px 0" }}>
+            <div style={{ width: `${Math.min(100, targetPct)}%`, height: "100%", background: "var(--gold, #b89650)", borderRadius: 99 }} />
+          </div>
           <small className="asc-sub">
-            {rupiah(totalRevenue)} dari target {rupiah(targetRevenue)}
+            {rupiah(totalRevenue)} / {rupiah(targetRevenue)} · Booking {confirmedOrders.length}/{targetBookings} ({bookingPct}%)
           </small>
         </div>
 
         <div className="admin-stat-card">
           <div className="asc-top">
-            <span className="asc-label">Pesanan Aktif (Disewa)</span>
-            <span className="asc-icon maroon">
-              <span className="material-symbols-rounded">shopping_bag</span>
-            </span>
-          </div>
-          <strong className="asc-value">{activeOrdersCount}</strong>
-          <small className="asc-sub">Jadwal sewa berjalan / terkunci</small>
-        </div>
-
-        <div className="admin-stat-card">
-          <div className="asc-top">
-            <span className="asc-label">Menunggu Verifikasi Bayar</span>
+            <span className="asc-label">Pesanan Aktif &amp; Verifikasi</span>
             <span className="asc-icon warn">
               <span className="material-symbols-rounded">pending_actions</span>
             </span>
           </div>
-          <strong className="asc-value">{pendingVerificationCount}</strong>
+          <strong className="asc-value">{activeOrdersCount} <small style={{ fontSize: "0.85rem", fontWeight: 500, color: "var(--muted)" }}>aktif · {pendingVerificationCount} tunggu</small></strong>
           <small className="asc-sub">
             <Link to="/admin/pesanan" className="link-btn">
               Cek &amp; verifikasi pesanan →

@@ -105,7 +105,7 @@ export default function AdminLayout() {
             </div>
             <div className="admin-user-meta">
               <div className="admin-user-header">
-                <span className="admin-user-role">Administrator</span>
+                <span className="admin-user-role">Super Admin · Pemilik</span>
                 <span className="admin-live-pulse" title="Sesi Aktif" />
               </div>
               <strong className="admin-user-email" title={adminUser?.email}>

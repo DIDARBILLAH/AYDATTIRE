@@ -23,6 +23,26 @@ const DEPOSIT_STEPS = [
   { key: "refunded",   label: "Deposit Dikembalikan", desc: "Cair ke rekening 1x24 jam" },
 ];
 
+const BOOKING_FLOW_STEPS = [
+  { key: "pending_payment",  label: "Menunggu Bayar" },
+  { key: "confirmed",        label: "Terkonfirmasi" },
+  { key: "preparing",        label: "Disiapkan" },
+  { key: "ready_or_shipped", label: "Siap / Dikirim" },
+  { key: "rented",           label: "Sedang Disewa" },
+  { key: "return_process",   label: "Inspeksi QC" },
+  { key: "completed",        label: "Selesai" },
+];
+
+function getBookingStepIndex(bookingStatus) {
+  if (bookingStatus === "confirmed") return 1;
+  if (bookingStatus === "preparing") return 2;
+  if (bookingStatus === "ready_for_pickup" || bookingStatus === "shipped") return 3;
+  if (bookingStatus === "rented") return 4;
+  if (bookingStatus === "return_process") return 5;
+  if (bookingStatus === "completed") return 6;
+  return 0;
+}
+
 const daysUntil = (iso) => Math.round((fromISO(iso) - fromISO(todayISO())) / 86400000);
 
 export default function Orders() {
@@ -1131,6 +1151,26 @@ export default function Orders() {
                                   );
                                 })}
                               </ol>
+                              {o.depositRefundProofUrl && (
+                                <div style={{ marginTop: 10, marginBottom: 10 }}>
+                                  <button
+                                    type="button"
+                                    className="btn btn-outline btn-sm"
+                                    onClick={() =>
+                                      setPreviewModal({
+                                        title: "Bukti Transfer Refund Deposit",
+                                        orderId: o.id,
+                                        url: o.depositRefundProofUrl,
+                                        amount: Math.max(0, Number(o?.totals?.deposit || 0) - depPenalty),
+                                        payMethod: o?.refund?.bank ? `Transfer ${o.refund.bank}` : "Transfer Refund",
+                                        verified: true,
+                                      })
+                                    }
+                                  >
+                                    Lihat Bukti Transfer Refund Deposit
+                                  </button>
+                                </div>
+                              )}
                               <div className="dep-demo-bar">
                                 <span>Simulasi status (demo):</span>
                                 {DEPOSIT_STEPS.map((step) => (
@@ -1148,10 +1188,48 @@ export default function Orders() {
                             </>
                           ) : (
                             <div className="ktp-note">
-                              <strong>Jaminan KTP Fisik</strong>
+                              <strong>Jaminan KTP Fisik{o.ktpUrl ? " (Foto Ber-Watermark Terunggah ✓)" : ""}</strong>
                               <p>Anda memilih jaminan KTP asli saat pengambilan di butik. KTP langsung diserahkan kembali kepada Anda saat busana dikembalikan.</p>
                             </div>
                           )}
+                        </div>
+                      </div>
+
+                      {/* Timeline Status Operasional Booking (Blueprint Bagian 2.5) + WhatsApp Deep-Link */}
+                      <div style={{ marginTop: 16, paddingTop: 14, borderTop: "1px dashed var(--border)" }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 10 }}>
+                          <small style={{ fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--muted)" }}>
+                            Progres Operasional Pesanan
+                          </small>
+                          <a
+                            href={`https://wa.me/6281234567890?text=${encodeURIComponent(
+                              `Halo Admin AYDATTIRE, saya ingin menanyakan progres pesanan ${o.id} atas nama ${o.customer?.name || ""}.`
+                            )}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="btn btn-outline btn-xs"
+                          >
+                            Chat Admin via WhatsApp
+                          </a>
+                        </div>
+                        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                          {BOOKING_FLOW_STEPS.map((stStep, sIdx) => {
+                            const curIdx = getBookingStepIndex(o.bookingStatus);
+                            const isDone = sIdx < curIdx;
+                            const isCur = sIdx === curIdx;
+                            return (
+                              <span
+                                key={stStep.key}
+                                className={`mini-pill ${isDone ? "ok" : isCur ? "info" : ""}`}
+                                style={{
+                                  opacity: isDone || isCur ? 1 : 0.45,
+                                  fontWeight: isCur ? 700 : 500,
+                                }}
+                              >
+                                {isDone ? "✓ " : `${sIdx + 1}. `}{stStep.label}
+                              </span>
+                            );
+                          })}
                         </div>
                       </div>
                     </div>

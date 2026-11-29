@@ -77,7 +77,9 @@ export default function OrderSuccess() {
           <div className="inv-head">
             <div>
               <div className="logo">AYDAT<span>TIRE</span></div>
-              <small className="muted-dark">Invoice sewa busana</small>
+              <small className="muted-dark">
+                No. Invoice: <strong className="mono">INV/{new Date(o.createdAt || Date.now()).getFullYear()}/{o.id}</strong>
+              </small>
             </div>
             <div className="inv-meta">
               <span className="status-badge paid">{o.payment === "dp" ? "DP Terverifikasi" : "Lunas"}</span>
@@ -135,7 +137,17 @@ export default function OrderSuccess() {
         </div>
 
         <div className="result-actions no-print">
-          <button className="btn btn-outline" onClick={() => window.print()}>Cetak / Simpan Invoice</button>
+          <button className="btn btn-outline" onClick={() => window.print()}>Cetak / Simpan Invoice PDF</button>
+          <a
+            href={`https://wa.me/6281234567890?text=${encodeURIComponent(
+              `Halo Admin AYDATTIRE, saya ${o.customer.name} telah melakukan pembayaran untuk pesanan ${o.id}. Mohon konfirmasinya.`
+            )}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="btn btn-outline"
+          >
+            Konfirmasi via WhatsApp
+          </a>
           <Link to="/pesanan" className="btn btn-primary">Lihat Pesanan Saya</Link>
           <Link to="/" className="btn btn-outline">Kembali ke Beranda</Link>
         </div>
