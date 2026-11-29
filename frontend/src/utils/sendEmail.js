@@ -52,6 +52,11 @@ export async function sendEmailNotification(templateParams = {}, templateId = OR
       },
       { publicKey: PUBLIC_KEY }
     );
+    console.info("[AYDATTIRE EmailJS] Email terkirim:", {
+      templateId: targetTemplateId,
+      to: toEmail,
+      status: response?.status,
+    });
     return { sent: true, skipped: false, status: response?.status, text: response?.text };
   } catch (err) {
     console.warn("[AYDATTIRE EmailJS] Gagal mengirim email otomatis:", err);
@@ -195,3 +200,7 @@ export async function sendFittingConfirmationEmail(fitting) {
     FITTING_TEMPLATE_ID
   );
 }
+
+// Alias nama fungsi agar konsisten dengan konvensi pemanggilan
+export const sendOrderEmail = sendOrderInvoiceEmail;
+export const sendFittingEmail = sendFittingConfirmationEmail;
