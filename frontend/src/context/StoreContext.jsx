@@ -12,6 +12,30 @@ const EXPENSES_KEY = "aydattire:expenses:v1";
 const TARGETS_KEY = "aydattire:targets:v1";
 const FITTINGS_KEY = "aydattire:fittings:v1";
 const AUDIT_LOGS_KEY = "aydattire:audit_logs:v1";
+const SHIPPING_ZONES_KEY = "aydattire:shipping_zones:v1";
+
+export const DEFAULT_SHIPPING_ZONES = [
+  { id: "jawa_bali", label: "Pulau Jawa & Bali (Estimasi 1–2 Hari)", price: 25000 },
+  { id: "sumatra_kalimantan_sulawesi", label: "Sumatra, Kalimantan, Sulawesi & Nusa Tenggara (2–4 Hari)", price: 50000 },
+  { id: "maluku_papua", label: "Maluku & Papua (3–6 Hari)", price: 90000 },
+];
+
+function loadLocalShippingZones() {
+  try {
+    const raw = localStorage.getItem(SHIPPING_ZONES_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed.map((z) => ({
+          id: String(z.id || "").trim(),
+          label: String(z.label || z.id || "").trim(),
+          price: Math.max(0, Number(z.price) || 0),
+        }));
+      }
+    }
+  } catch {}
+  return DEFAULT_SHIPPING_ZONES;
+}
 export const SCHEDULE_FILTER_SESSION_KEY = "ayd_schedule_filter";
 export const SCHEDULE_PROMPTED_KEY = "ayd_schedule_prompted";
 export const SCHEDULE_MODAL_DISMISSED_KEY = SCHEDULE_PROMPTED_KEY;
@@ -398,6 +422,7 @@ export function StoreProvider({ children }) {
   const [expenses, setExpenses] = useState(loadLocalExpenses);
   const [expenseCategories] = useState(DEFAULT_EXPENSE_CATEGORIES);
   const [monthlyTarget, setMonthlyTargetState] = useState(loadLocalTarget);
+  const [shippingZones, setShippingZonesState] = useState(loadLocalShippingZones);
 
   // Modul Jadwal Fitting Pelanggan (public.fittings)
   const [fittings, setFittings] = useState(loadLocalFittings);
@@ -1990,6 +2015,30 @@ export function StoreProvider({ children }) {
         return null;
       },
 
+      // ---------- Modul Pengaturan Tarif Ongkir Luar Kota (Delivery) ----------
+      shippingZones,
+      updateShippingZones: (nextZones) => {
+        if (!Array.isArray(nextZones) || !nextZones.length) {
+          throw new Error("Daftar zona ongkir tidak boleh kosong.");
+        }
+        const normalized = nextZones.map((z, idx) => ({
+          id: String(z.id || `zona_${idx + 1}`).trim(),
+          label: String(z.label || `Zona ${idx + 1}`).trim(),
+          price: Math.max(0, Math.round(Number(z.price) || 0)),
+        }));
+        setShippingZonesState(normalized);
+        try {
+          localStorage.setItem(SHIPPING_ZONES_KEY, JSON.stringify(normalized));
+        } catch {}
+        recordAuditLog({
+          action: "UBAH_TARIF_ONGKIR",
+          entityType: "shipping_zones",
+          entityId: "delivery",
+          details: Object.fromEntries(normalized.map((z) => [z.id, z.price])),
+        });
+        return normalized;
+      },
+
       // ---------- Modul Finansial & Target Blueprint ----------
       expenses,
       expenseCategories,
@@ -2134,6 +2183,7 @@ export function StoreProvider({ children }) {
     expenses,
     expenseCategories,
     monthlyTarget,
+    shippingZones,
     refreshExpenses,
     refreshMonthlyTarget,
     fittings,

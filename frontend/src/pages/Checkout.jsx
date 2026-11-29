@@ -26,7 +26,12 @@ const Option = ({ name, value, checked, onChange, title, desc, extra, disabled }
 
 export default function Checkout() {
   const navigate = useNavigate();
-  const { state, cartItems, bookedDatesByProduct, setItemCustomSize, createOrder, clearCart, scheduleFilter } = useStore();
+  const { state, cartItems, bookedDatesByProduct, setItemCustomSize, createOrder, clearCart, scheduleFilter, shippingZones } = useStore();
+  const safeZones = Array.isArray(shippingZones) && shippingZones.length ? shippingZones : [
+    { id: "jawa_bali", label: "Pulau Jawa & Bali (Estimasi 1–2 Hari)", price: 25000 },
+    { id: "sumatra_kalimantan_sulawesi", label: "Sumatra, Kalimantan, Sulawesi & Nusa Tenggara (2–4 Hari)", price: 50000 },
+    { id: "maluku_papua", label: "Maluku & Papua (3–6 Hari)", price: 90000 },
+  ];
   const sched = state.cart.schedule || (scheduleFilter?.eventDate ? {
     type: scheduleFilter.deliveryType || scheduleFilter.type || "dalam_kota",
     deliveryType: scheduleFilter.deliveryType || scheduleFilter.type || "dalam_kota",
@@ -38,6 +43,7 @@ export default function Checkout() {
   const [f, setF] = useState({
     name: "", wa: "", email: "",
     address: "", city: "", zip: "",
+    shippingZone: safeZones[0]?.id || "jawa_bali",
     security: isLuar ? "deposit" : "ktp",
     payment: "dp",
     refundBank: "BCA", refundNumber: "", refundHolder: "",
@@ -52,7 +58,11 @@ export default function Checkout() {
 
   const security = isLuar ? "deposit" : f.security;
   const extraDays = Number(sched.extraDays) || 0;
-  const totals = calcTotals({ items: cartItems, type: sched.type, security, payment: f.payment });
+  const selectedZone = isLuar
+    ? safeZones.find((z) => z.id === f.shippingZone) || safeZones[0]
+    : null;
+  const shippingFee = isLuar ? Number(selectedZone?.price || 0) : 0;
+  const totals = calcTotals({ items: cartItems, type: sched.type, security, payment: f.payment, shippingFee });
   const dateOk = checkEventDate(cartItems.map((i) => i.product.id), sched.type, sched.eventDate, bookedDatesByProduct, extraDays).ok;
   const t = RENTAL_TYPES[sched.type];
 
@@ -65,6 +75,7 @@ export default function Checkout() {
       if (!f.address.trim()) e.address = "Alamat pengiriman wajib diisi.";
       if (!f.city.trim()) e.city = "Kota wajib diisi.";
       if (!/^\d{5}$/.test(f.zip)) e.zip = "Kode pos 5 digit.";
+      if (!selectedZone) e.shippingZone = "Zona tujuan pengiriman wajib dipilih.";
     }
     if (security === "deposit") {
       if (!/^\d{6,16}$/.test(f.refundNumber.replace(/\s/g, ""))) e.refundNumber = "Nomor rekening 6–16 digit.";
@@ -89,7 +100,16 @@ export default function Checkout() {
 
       const order = await createOrder({
         id: orderId,
-        customer: { name: f.name.trim(), wa: f.wa.trim(), email: f.email.trim(), address: f.address.trim(), city: f.city.trim(), zip: f.zip, note: f.note.trim() },
+        customer: {
+          name: f.name.trim(),
+          wa: f.wa.trim(),
+          email: f.email.trim(),
+          address: f.address.trim(),
+          city: f.city.trim(),
+          zip: f.zip,
+          shippingZone: isLuar ? selectedZone?.label || "" : "Pickup di Butik (Gratis)",
+          note: f.note.trim(),
+        },
         type: sched.type,
         eventDate: sched.eventDate,
         schedule: buildSchedule(sched.type, sched.eventDate, extraDays),
@@ -163,10 +183,41 @@ export default function Checkout() {
               {err("email")}
             </div>
 
-            {isLuar && (
+            {!isLuar ? (
+              <div className="refund-box" style={{ marginTop: 14 }}>
+                <h4 style={{ marginBottom: 6 }}>Dalam Kota — Pickup di Butik (3 Hari • Gratis Ongkir)</h4>
+                <p className="hint" style={{ margin: 0, lineHeight: 1.6 }}>
+                  Pengambilan &amp; pengembalian busana dilakukan langsung di <strong>Butik AYDATTIRE Yogyakarta</strong> (Jl. Kaliurang KM 6,5, Sleman, Yogyakarta).<br />
+                  Jam operasional: <strong>Senin – Sabtu, 10.00 – 17.00 WIB</strong> (Minggu tutup). Biaya pengiriman: <strong>Rp0 (Gratis)</strong>.
+                </p>
+              </div>
+            ) : (
               <>
+                <div className="refund-box" style={{ marginTop: 14, marginBottom: 14 }}>
+                  <h4 style={{ marginBottom: 6 }}>Luar Kota — Delivery Ekspedisi (5 Hari)</h4>
+                  <div className={`fit-row ${errors.shippingZone ? "has-err" : ""}`} style={{ marginBottom: 8 }}>
+                    <label htmlFor="shippingZone">Zona Tujuan Pengiriman</label>
+                    <select
+                      id="shippingZone"
+                      name="shippingZone"
+                      value={f.shippingZone}
+                      onChange={set("shippingZone")}
+                    >
+                      {safeZones.map((z) => (
+                        <option key={z.id} value={z.id}>
+                          {z.label} — {rupiah(z.price)}
+                        </option>
+                      ))}
+                    </select>
+                    {err("shippingZone")}
+                  </div>
+                  <p className="hint" style={{ margin: 0, lineHeight: 1.5 }}>
+                    Ongkir di atas adalah biaya pengiriman ke alamat Anda. Ongkir pengembalian busana ke butik ditanggung penyewa.
+                  </p>
+                </div>
+
                 <div className={`fit-row ${errors.address ? "has-err" : ""}`}>
-                  <label htmlFor="address">Alamat Pengiriman</label>
+                  <label htmlFor="address">Alamat Lengkap Pengiriman</label>
                   <textarea id="address" name="address" rows={2} placeholder="Nama jalan, nomor rumah, RT/RW, kecamatan" value={f.address} onChange={set("address")} />
                   {err("address")}
                 </div>
@@ -339,7 +390,10 @@ export default function Checkout() {
             </ul>
             <div className="sum-sched">
               <span className={`badge ${isLuar ? "badge-gold" : ""}`}>
-                {t.label} · {t.days + extraDays} hari{extraDays > 0 ? ` (+${extraDays} Extra Days)` : ""}
+                {isLuar
+                  ? `Luar Kota — Delivery Ekspedisi · ${t.days + extraDays} hari`
+                  : `Dalam Kota — Pickup di Butik · ${t.days + extraDays} hari • Gratis Ongkir`}
+                {extraDays > 0 ? ` (+${extraDays} Extra Days)` : ""}
               </span>
               <p className="sum-sched-meta">
                 Tanggal Pakai: <strong>{fmtDateLong(sched.eventDate)}</strong>
@@ -348,7 +402,10 @@ export default function Checkout() {
             </div>
             <dl className="sum-rows">
               <div><dt>Biaya sewa</dt><dd>{rupiah(totals.rental)}</dd></div>
-              {totals.shipping > 0 && <div><dt>Ongkir ekspedisi</dt><dd>{rupiah(totals.shipping)}</dd></div>}
+              <div>
+                <dt>{isLuar ? `Ongkir (${selectedZone?.label || "Ekspedisi"})` : "Pengiriman (Pickup di Butik)"}</dt>
+                <dd>{isLuar ? rupiah(totals.shipping) : "Rp0 (Gratis)"}</dd>
+              </div>
               {security === "deposit" && <div><dt>Deposit (dikembalikan)</dt><dd>{rupiah(totals.deposit)}</dd></div>}
               <div className="sum-total"><dt>Total</dt><dd>{rupiah(totals.grandTotal)}</dd></div>
               <div className="sum-now"><dt>Bayar sekarang</dt><dd>{rupiah(totals.payNow)}</dd></div>

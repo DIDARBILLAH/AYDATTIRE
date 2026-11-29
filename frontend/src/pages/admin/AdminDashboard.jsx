@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useStore } from "../../context/StoreContext";
 import { RENTAL_TYPES } from "../../data/products";
@@ -19,6 +20,8 @@ export default function AdminDashboard() {
     products,
     expenses,
     monthlyTarget,
+    shippingZones,
+    updateShippingZones,
     fittings,
     loadingFittings,
     refreshFittings,
@@ -105,6 +108,26 @@ export default function AdminDashboard() {
   const recentOrders = orders.slice(0, 6);
   const safeFittings = Array.isArray(fittings) ? fittings : [];
   const recentFittings = safeFittings.slice(0, 8);
+
+  const [zoneDraft, setZoneDraft] = useState(() => (Array.isArray(shippingZones) ? shippingZones : []));
+  const [zoneNotice, setZoneNotice] = useState("");
+
+  useEffect(() => {
+    if (Array.isArray(shippingZones)) {
+      setZoneDraft(shippingZones);
+    }
+  }, [shippingZones]);
+
+  const handleSaveShippingZones = (e) => {
+    e.preventDefault();
+    try {
+      updateShippingZones?.(zoneDraft);
+      setZoneNotice("Tarif ongkir luar kota berhasil diperbarui dan langsung aktif di halaman Checkout.");
+      setTimeout(() => setZoneNotice(""), 3500);
+    } catch (err) {
+      setZoneNotice(err.message || "Gagal menyimpan tarif ongkir.");
+    }
+  };
 
   const handleRefreshAll = () => {
     refreshProducts?.();
@@ -521,6 +544,81 @@ export default function AdminDashboard() {
             </table>
           </div>
         )}
+      </div>
+
+      {/* Pengaturan Tarif Ongkir Luar Kota (Delivery) */}
+      <div className="panel" style={{ marginTop: 22 }}>
+        <div className="panel-head">
+          <div>
+            <h3>Pengaturan Tarif Ongkir (Luar Kota / Delivery)</h3>
+            <small className="muted-dark">
+              Dalam Kota otomatis <strong>Pickup di Butik (Rp0 / Gratis)</strong>. Ubah tarif ekspedisi luar kota di bawah ini kapan saja.
+            </small>
+          </div>
+          <span className="badge badge-gold">Ekspedisi 5 Hari</span>
+        </div>
+
+        <form onSubmit={handleSaveShippingZones} style={{ display: "grid", gap: 12, marginTop: 12 }}>
+          <div style={{ display: "grid", gap: 10 }}>
+            {zoneDraft.map((z, idx) => (
+              <div
+                key={z.id}
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "1fr 180px",
+                  gap: 12,
+                  alignItems: "center",
+                  padding: "10px 12px",
+                  background: "var(--cream, #faf7f2)",
+                  borderRadius: 10,
+                  border: "1px solid var(--border, #e5dfd5)",
+                }}
+              >
+                <div>
+                  <strong style={{ display: "block", fontSize: "0.92rem" }}>{z.label}</strong>
+                  <small className="mono muted-dark">ID Zona: {z.id}</small>
+                </div>
+                <div>
+                  <label htmlFor={`zone-price-${z.id}`} style={{ display: "block", fontSize: "0.76rem", color: "var(--muted)", marginBottom: 4 }}>
+                    Tarif Ongkir (Rp)
+                  </label>
+                  <input
+                    id={`zone-price-${z.id}`}
+                    type="number"
+                    min="0"
+                    step="1000"
+                    value={z.price}
+                    onChange={(e) => {
+                      const val = Math.max(0, Number(e.target.value) || 0);
+                      setZoneDraft((prev) =>
+                        prev.map((item, i) => (i === idx ? { ...item, price: val } : item))
+                      );
+                    }}
+                    style={{
+                      width: "100%",
+                      padding: "7px 10px",
+                      borderRadius: 8,
+                      border: "1px solid var(--border, #d6cfc4)",
+                      fontWeight: 600,
+                    }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
+            {zoneNotice ? (
+              <small style={{ color: "var(--green)", fontWeight: 600 }}>✓ {zoneNotice}</small>
+            ) : (
+              <small className="muted-dark">Perubahan tarif langsung berlaku di halaman Checkout pelanggan.</small>
+            )}
+            <button type="submit" className="btn btn-primary btn-sm">
+              <span className="material-symbols-rounded" style={{ fontSize: 17 }}>save</span>
+              <span>Simpan Tarif Ongkir</span>
+            </button>
+          </div>
+        </form>
       </div>
     </div>
   );

@@ -185,10 +185,10 @@ export default function ScheduleCheckModal() {
             >
               <option value="">Pilih Tipe Pengiriman</option>
               <option value="dalam_kota">
-                Dalam Kota (Ambil di Butik / Kurir Lokal — 3 Hari)
+                Dalam Kota — Pickup di Butik (3 Hari • Gratis Ongkir)
               </option>
               <option value="luar_kota">
-                Luar Kota (Ekspedisi / Kurir — 5 Hari)
+                Luar Kota — Delivery Ekspedisi (5 Hari)
               </option>
             </select>
           </div>
