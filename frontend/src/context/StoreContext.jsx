@@ -2,16 +2,91 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useState } from "react";
 import { defaultCustomSize, PAYMENT_HOLD_MINUTES, PRODUCTS, SUBCATS } from "../data/products";
 import { isSupabaseConfigured, supabase, uploadOrderFile } from "../lib/supabase";
-import { addDays, buildSchedule, isBookedDate } from "../utils/format";
+import { addDays, buildSchedule, isBookedDate, genSecretPin, genTrackingToken, mapLegacyToDualStatus, todayISO } from "../utils/format";
 
 const KEY = "aydattire:v1";
 const PRODUCTS_KEY = "aydattire:products:v1";
 const CATEGORIES_KEY = "aydattire:categories:v1";
 const ADMIN_SESSION_KEY = "aydattire:admin:v1";
+const EXPENSES_KEY = "aydattire:expenses:v1";
+const TARGETS_KEY = "aydattire:targets:v1";
+const FITTINGS_KEY = "aydattire:fittings:v1";
 export const SCHEDULE_FILTER_SESSION_KEY = "ayd_schedule_filter";
 export const SCHEDULE_PROMPTED_KEY = "ayd_schedule_prompted";
 export const SCHEDULE_MODAL_DISMISSED_KEY = SCHEDULE_PROMPTED_KEY;
 export const MY_ORDERS_KEY = "ayd_my_order_ids";
+
+export const DEFAULT_EXPENSE_CATEGORIES = [
+  "Laundry & Dry Clean",
+  "Perawatan & Permak Busana",
+  "Kemasan & Packaging",
+  "Operasional Butik",
+  "Ekspedisi & Transportasi",
+  "Pemasaran & Promosi",
+];
+
+const DEFAULT_EXPENSES = [
+  { id: 1, category_name: "Laundry & Dry Clean", amount: 150000, expense_date: todayISO(), description: "Cuci kering 3 set kebaya beludru & beskap", receipt_url: null },
+  { id: 2, category_name: "Kemasan & Packaging", amount: 85000, expense_date: todayISO(), description: "Beli 5 cover baju anti-debu & hanger kayu", receipt_url: null },
+];
+
+function loadLocalExpenses() {
+  try {
+    const raw = localStorage.getItem(EXPENSES_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch {}
+  return DEFAULT_EXPENSES;
+}
+
+function loadLocalFittings() {
+  try {
+    const raw = localStorage.getItem(FITTINGS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {}
+  return [];
+}
+
+function mapDbFitting(row) {
+  return {
+    id: row.id,
+    code: row.code,
+    secretPin: row.secret_pin || row.secretPin || "",
+    customerName: row.customer_name || row.customerName || "",
+    whatsapp: row.whatsapp || "",
+    email: row.email || "",
+    fittingDate: row.fitting_date || row.fittingDate || "",
+    fittingTime: row.fitting_time || row.fittingTime || "",
+    category: row.category || "",
+    notes: row.notes || "",
+    status: row.status || "confirmed",
+    createdAt: row.created_at ? new Date(row.created_at).getTime() : (row.createdAt || Date.now()),
+  };
+}
+
+function loadLocalTarget() {
+  const now = new Date();
+  const def = {
+    year: now.getFullYear(),
+    month: now.getMonth() + 1,
+    revenue_target: 15000000,
+    booking_target: 25,
+    profit_target: 10000000,
+  };
+  try {
+    const raw = localStorage.getItem(TARGETS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object") return { ...def, ...parsed };
+    }
+  } catch {}
+  return def;
+}
 
 function loadLocalMyOrderIds() {
   try {
@@ -139,8 +214,16 @@ function mapDbOrder(row) {
       ? row.schedule
       : buildSchedule(row.type, row.event_date);
 
+  const dual = mapLegacyToDualStatus(row.status, row.payment, Boolean(row.balance_verified || row.paid_at));
+  const bookingStatus = row.booking_status || row.bookingStatus || dual.booking_status;
+  const paymentStatus = row.payment_status || row.paymentStatus || dual.payment_status;
+  const trackingToken = row.tracking_token || row.trackingToken || row.id;
+
   return {
     id: row.id,
+    trackingToken,
+    bookingStatus,
+    paymentStatus,
     customer: row.customer || {},
     type: row.type,
     eventDate: row.event_date,
@@ -169,6 +252,8 @@ function mapDbOrder(row) {
     payMethod: row.pay_method || row.payMethod || null,
     proofUrl: row.proof_url || row.proofUrl || "",
     proofName: row.proof_name || row.proofName || null,
+    ktpUrl: row.ktp_url || row.ktpUrl || null,
+    secretPin: row.secret_pin || row.secretPin || null,
     balanceProofUrl: row.balance_proof_url || row.balanceProofUrl || "",
     balancePayMethod: row.balance_pay_method || row.balance_method || row.balancePayMethod || row.balanceMethod || "",
     balanceMethod: row.balance_method || row.balanceMethod || row.balance_pay_method || row.balancePayMethod || "",
@@ -190,6 +275,7 @@ function mapDbOrder(row) {
       };
     })(),
     returnShipment: row.return_shipment || row.returnShipment || null,
+    returnInspection: row.return_inspection || row.returnInspection || null,
     depositStatus: row.deposit_status || row.depositStatus || "holding",
     depositPenalty: Number(row.deposit_penalty ?? row.depositPenalty ?? 0),
     depositRefundProofUrl: row.deposit_refund_proof_url || row.depositRefundProofUrl || null,
@@ -253,6 +339,8 @@ function reducer(state, action) {
         if (!prev) return incoming;
         return {
           ...incoming,
+          ktpUrl: incoming.ktpUrl || prev.ktpUrl || null,
+          secretPin: incoming.secretPin || prev.secretPin || null,
           balanceProofUrl: incoming.balanceProofUrl || prev.balanceProofUrl || null,
           balancePayMethod: incoming.balancePayMethod || prev.balancePayMethod || null,
           balancePaidAt: incoming.balancePaidAt || prev.balancePaidAt || null,
@@ -293,6 +381,83 @@ export function StoreProvider({ children }) {
 
   // Jejak ID pesanan lokal per browser (Privacy Filter: pelanggan hanya melihat pesanannya sendiri)
   const [myOrderIds, setMyOrderIds] = useState(loadLocalMyOrderIds);
+
+  // Modul Keuangan & Target Bulanan Blueprint (Expenses & Monthly Targets)
+  const [expenses, setExpenses] = useState(loadLocalExpenses);
+  const [expenseCategories] = useState(DEFAULT_EXPENSE_CATEGORIES);
+  const [monthlyTarget, setMonthlyTargetState] = useState(loadLocalTarget);
+
+  // Modul Jadwal Fitting Pelanggan (public.fittings)
+  const [fittings, setFittings] = useState(loadLocalFittings);
+  const [loadingFittings, setLoadingFittings] = useState(isSupabaseConfigured);
+
+  const refreshFittings = useCallback(async () => {
+    if (!supabase) {
+      setLoadingFittings(false);
+      return loadLocalFittings();
+    }
+    setLoadingFittings(true);
+    try {
+      const { data, error } = await supabase
+        .from("fittings")
+        .select("*")
+        .order("created_at", { ascending: false });
+      if (!error && Array.isArray(data)) {
+        const mapped = data.map(mapDbFitting);
+        setFittings(mapped);
+        try {
+          localStorage.setItem(FITTINGS_KEY, JSON.stringify(mapped));
+        } catch {}
+        return mapped;
+      }
+    } catch {
+      // fallback lokal jika tabel belum dibuat
+    } finally {
+      setLoadingFittings(false);
+    }
+    return loadLocalFittings();
+  }, []);
+
+  const refreshExpenses = useCallback(async () => {
+    if (!supabase) return;
+    try {
+      const { data, error } = await supabase
+        .from("expenses")
+        .select("*")
+        .order("expense_date", { ascending: false });
+      if (!error && data) {
+        setExpenses(data);
+        localStorage.setItem(EXPENSES_KEY, JSON.stringify(data));
+      }
+    } catch {
+      // fallback ke data lokal
+    }
+  }, []);
+
+  const refreshMonthlyTarget = useCallback(async () => {
+    if (!supabase) return;
+    try {
+      const now = new Date();
+      const { data, error } = await supabase
+        .from("monthly_targets")
+        .select("*")
+        .eq("year", now.getFullYear())
+        .eq("month", now.getMonth() + 1)
+        .maybeSingle();
+      if (!error && data) {
+        setMonthlyTargetState(data);
+        localStorage.setItem(TARGETS_KEY, JSON.stringify(data));
+      }
+    } catch {
+      // fallback ke data lokal
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshExpenses();
+    refreshMonthlyTarget();
+    refreshFittings();
+  }, [refreshExpenses, refreshMonthlyTarget, refreshFittings]);
 
   const claimMyOrderId = useCallback((orderId) => {
     if (!orderId) return;
@@ -821,8 +986,20 @@ export function StoreProvider({ children }) {
         const tglKembali = sched.find((s) => s.role === "kembali")?.date || order.eventDate;
         const tglSelesaiLaundry = sched.find((s) => s.role === "laundry")?.date || tglKembali;
 
+        const trackingToken = order.trackingToken || genTrackingToken();
+        const secretPin = order.secretPin || genSecretPin();
+        const initialDual = mapLegacyToDualStatus("pending", order.payment, false);
+        const bookingStatus = order.bookingStatus || initialDual.booking_status;
+        const paymentStatus = order.paymentStatus || initialDual.payment_status;
+
         const full = {
           ...order,
+          trackingToken,
+          secretPin,
+          ktpUrl: order.ktpUrl || null,
+          bookingStatus,
+          paymentStatus,
+          returnInspection: null,
           schedule: sched,
           tglAmbil,
           tglPakai,
@@ -839,8 +1016,11 @@ export function StoreProvider({ children }) {
         };
 
         if (supabase) {
-          const { error: orderErr } = await supabase.from("orders").insert({
+          const baseInsert = {
             id: full.id,
+            tracking_token: trackingToken,
+            booking_status: bookingStatus,
+            payment_status: paymentStatus,
             customer: full.customer,
             type: full.type,
             event_date: full.eventDate,
@@ -855,9 +1035,19 @@ export function StoreProvider({ children }) {
             refund: full.refund,
             status: "pending",
             deposit_status: "holding",
+            ktp_url: full.ktpUrl || null,
+            secret_pin: secretPin,
             created_at: new Date(now).toISOString(),
             expires_at: new Date(expiresAtMs).toISOString(),
-          });
+          };
+
+          let { error: orderErr } = await supabase.from("orders").insert(baseInsert);
+          if (orderErr && (orderErr.message?.includes("ktp_url") || orderErr.message?.includes("secret_pin"))) {
+            // Fallback aman jika kolom migrasi belum dijalankan di Supabase
+            const { ktp_url: _k, secret_pin: _s, ...legacyInsert } = baseInsert;
+            const retry = await supabase.from("orders").insert(legacyInsert);
+            orderErr = retry.error;
+          }
           if (orderErr) throw new Error(`Gagal menyimpan pesanan ke database: ${orderErr.message}`);
 
           const itemsPayload = full.items.map((it) => ({
@@ -874,6 +1064,26 @@ export function StoreProvider({ children }) {
           }));
           const { error: itemsErr } = await supabase.from("order_items").insert(itemsPayload);
           if (itemsErr) throw new Error(`Gagal menyimpan detail item pesanan: ${itemsErr.message}`);
+
+          // Catat invoice & status history awal
+          supabase.from("invoices").insert({
+            order_id: full.id,
+            invoice_number: `INV/${new Date().getFullYear()}/${full.id}`,
+            subtotal: Number(full.totals?.subtotal || full.totals?.rental || 0),
+            deposit_amount: Number(full.totals?.deposit || 0),
+            shipping_fee: Number(full.totals?.shipping || 0),
+            total_amount: Number(full.totals?.grandTotal || 0),
+            amount_paid: 0,
+            balance_due: Number(full.totals?.grandTotal || 0),
+            status: "unpaid",
+          }).catch(() => {});
+
+          supabase.from("booking_status_histories").insert({
+            order_id: full.id,
+            booking_status: bookingStatus,
+            payment_status: paymentStatus,
+            note: "Pesanan dibuat (Guest Checkout)",
+          }).catch(() => {});
         }
 
         dispatch({ type: "order/create", order: full });
@@ -889,56 +1099,92 @@ export function StoreProvider({ children }) {
           );
         }
 
+        // Sinkronisasi status booking dan status pembayaran Blueprint
+        let nextBookingStatus = patch.bookingStatus;
+        let nextPaymentStatus = patch.paymentStatus;
+        let nextLegacyStatus = patch.status;
+
+        if (patch.bookingStatus && !patch.status) {
+          if (patch.bookingStatus === "confirmed") nextLegacyStatus = "paid";
+          else if (patch.bookingStatus === "rented") nextLegacyStatus = "active";
+          else if (patch.bookingStatus === "return_process") nextLegacyStatus = "returned";
+          else if (patch.bookingStatus === "completed") nextLegacyStatus = "completed";
+          else if (patch.bookingStatus === "cancelled") nextLegacyStatus = "cancelled";
+          else if (patch.bookingStatus === "expired") nextLegacyStatus = "expired";
+        } else if (patch.status && !patch.bookingStatus) {
+          const mapped = mapLegacyToDualStatus(patch.status, existing?.payment, Boolean(patch.balanceVerified || existing?.balanceVerified));
+          nextBookingStatus = mapped.booking_status;
+          if (!patch.paymentStatus) nextPaymentStatus = mapped.payment_status;
+        }
+
+        const consolidatedPatch = {
+          ...patch,
+          ...(nextLegacyStatus ? { status: nextLegacyStatus } : {}),
+          ...(nextBookingStatus ? { bookingStatus: nextBookingStatus } : {}),
+          ...(nextPaymentStatus ? { paymentStatus: nextPaymentStatus } : {}),
+        };
+
         if (supabase) {
           const dbPatch = {};
-          if (patch.status !== undefined) dbPatch.status = patch.status;
-          if (patch.paidAt !== undefined) dbPatch.paid_at = patch.paidAt ? new Date(patch.paidAt).toISOString() : null;
-          if (patch.payMethod !== undefined) dbPatch.pay_method = patch.payMethod;
-          if (patch.proofUrl !== undefined) dbPatch.proof_url = patch.proofUrl;
-          if (patch.proofName !== undefined) dbPatch.proof_name = patch.proofName;
-          if (patch.balanceProofUrl !== undefined) dbPatch.balance_proof_url = patch.balanceProofUrl;
-          if (patch.balancePayMethod !== undefined) dbPatch.balance_pay_method = patch.balancePayMethod;
-          if (patch.balancePaidAt !== undefined) {
-            dbPatch.balance_paid_at = patch.balancePaidAt
-              ? new Date(patch.balancePaidAt).toISOString()
+          if (consolidatedPatch.status !== undefined) dbPatch.status = consolidatedPatch.status;
+          if (consolidatedPatch.bookingStatus !== undefined) dbPatch.booking_status = consolidatedPatch.bookingStatus;
+          if (consolidatedPatch.paymentStatus !== undefined) dbPatch.payment_status = consolidatedPatch.paymentStatus;
+          if (consolidatedPatch.returnInspection !== undefined) dbPatch.return_inspection = consolidatedPatch.returnInspection;
+          if (consolidatedPatch.paidAt !== undefined) dbPatch.paid_at = consolidatedPatch.paidAt ? new Date(consolidatedPatch.paidAt).toISOString() : null;
+          if (consolidatedPatch.payMethod !== undefined) dbPatch.pay_method = consolidatedPatch.payMethod;
+          if (consolidatedPatch.proofUrl !== undefined) dbPatch.proof_url = consolidatedPatch.proofUrl;
+          if (consolidatedPatch.proofName !== undefined) dbPatch.proof_name = consolidatedPatch.proofName;
+          if (consolidatedPatch.balanceProofUrl !== undefined) dbPatch.balance_proof_url = consolidatedPatch.balanceProofUrl;
+          if (consolidatedPatch.balancePayMethod !== undefined) dbPatch.balance_pay_method = consolidatedPatch.balancePayMethod;
+          if (consolidatedPatch.balancePaidAt !== undefined) {
+            dbPatch.balance_paid_at = consolidatedPatch.balancePaidAt
+              ? new Date(consolidatedPatch.balancePaidAt).toISOString()
               : null;
           }
-          if (patch.balanceVerified !== undefined) dbPatch.balance_verified = Boolean(patch.balanceVerified);
-          if (patch.outboundShipment !== undefined) {
-            if (patch.outboundShipment && typeof patch.outboundShipment === "object") {
+          if (consolidatedPatch.balanceVerified !== undefined) dbPatch.balance_verified = Boolean(consolidatedPatch.balanceVerified);
+          if (consolidatedPatch.outboundShipment !== undefined) {
+            if (consolidatedPatch.outboundShipment && typeof consolidatedPatch.outboundShipment === "object") {
               dbPatch.outbound_shipment = {
-                courier: patch.outboundShipment.courier || "JNE",
-                number: patch.outboundShipment.number || "",
-                proof_url: patch.outboundShipment.proofUrl || patch.outboundShipment.proof_url || "",
-                proof_name: patch.outboundShipment.proofName || patch.outboundShipment.proof_name || "",
-                shipped_at: patch.outboundShipment.shippedAt || patch.outboundShipment.shipped_at || new Date().toISOString(),
+                courier: consolidatedPatch.outboundShipment.courier || "JNE",
+                number: consolidatedPatch.outboundShipment.number || "",
+                proof_url: consolidatedPatch.outboundShipment.proofUrl || consolidatedPatch.outboundShipment.proof_url || "",
+                proof_name: consolidatedPatch.outboundShipment.proofName || consolidatedPatch.outboundShipment.proof_name || "",
+                shipped_at: consolidatedPatch.outboundShipment.shippedAt || consolidatedPatch.outboundShipment.shipped_at || new Date().toISOString(),
               };
             } else {
               dbPatch.outbound_shipment = null;
             }
           }
-          if (patch.returnShipment !== undefined) dbPatch.return_shipment = patch.returnShipment;
-          if (patch.refund !== undefined) dbPatch.refund = patch.refund;
-          if (patch.depositStatus !== undefined) dbPatch.deposit_status = patch.depositStatus;
-          if (patch.depositPenalty !== undefined) dbPatch.deposit_penalty = patch.depositPenalty;
-          if (patch.depositRefundProofUrl !== undefined) dbPatch.deposit_refund_proof_url = patch.depositRefundProofUrl;
+          if (consolidatedPatch.returnShipment !== undefined) dbPatch.return_shipment = consolidatedPatch.returnShipment;
+          if (consolidatedPatch.refund !== undefined) dbPatch.refund = consolidatedPatch.refund;
+          if (consolidatedPatch.depositStatus !== undefined) dbPatch.deposit_status = consolidatedPatch.depositStatus;
+          if (consolidatedPatch.depositPenalty !== undefined) dbPatch.deposit_penalty = consolidatedPatch.depositPenalty;
+          if (consolidatedPatch.depositRefundProofUrl !== undefined) dbPatch.deposit_refund_proof_url = consolidatedPatch.depositRefundProofUrl;
 
           if (Object.keys(dbPatch).length > 0) {
             const { error } = await supabase.from("orders").update(dbPatch).eq("id", id);
             if (error) {
-              // Jika kolom balance_* belum dimigrasi di Supabase remote, coba update kolom standar saja
-              const isMissingBalanceCol =
-                error.message?.includes("balance_") &&
-                (dbPatch.balance_proof_url !== undefined ||
-                  dbPatch.balance_paid_at !== undefined ||
-                  dbPatch.balance_verified !== undefined);
-              if (!isMissingBalanceCol) {
+              const isIgnorableCol =
+                error.message?.includes("balance_") ||
+                error.message?.includes("booking_status") ||
+                error.message?.includes("return_inspection");
+              if (!isIgnorableCol) {
                 throw new Error(`Gagal memperbarui pesanan: ${error.message}`);
               }
             }
           }
+
+          if (consolidatedPatch.bookingStatus || consolidatedPatch.paymentStatus) {
+            supabase.from("booking_status_histories").insert({
+              order_id: id,
+              booking_status: consolidatedPatch.bookingStatus || existing?.bookingStatus || "pending_payment",
+              payment_status: consolidatedPatch.paymentStatus || existing?.paymentStatus || "unpaid",
+              note: patch.note || "Pembaruan status",
+              changed_by: adminUser?.email || "Admin",
+            }).catch(() => {});
+          }
         }
-        dispatch({ type: "order/update", id, patch });
+        dispatch({ type: "order/update", id, patch: consolidatedPatch });
       },
 
       uploadBalanceProof: async (orderId, file, payMethod = "Transfer Manual") => {
@@ -1310,7 +1556,338 @@ export function StoreProvider({ children }) {
           publicUrl: resolvedUrl,
         };
       },
-      getOrder: (id) => state.orders.find((o) => o.id === id),
+      getOrder: (id) => state.orders.find((o) => o.id === id || o.trackingToken === id),
+
+      // Cari pesanan berdasarkan tracking token acak atau Order ID (Blueprint Bab 7.3)
+      findOrderByTrackingToken: async (token) => {
+        if (!token) return null;
+        const clean = String(token).trim();
+        const local = state.orders.find(
+          (o) =>
+            (o.trackingToken && o.trackingToken.toLowerCase() === clean.toLowerCase()) ||
+            (o.id && o.id.toUpperCase() === clean.toUpperCase())
+        );
+        if (local) return local;
+
+        if (supabase) {
+          try {
+            const { data, error } = await supabase
+              .from("orders")
+              .select("*, order_items(*)")
+              .or(`tracking_token.eq.${clean},id.eq.${clean.toUpperCase()}`)
+              .maybeSingle();
+            if (!error && data) {
+              const mapped = mapDbOrder(data);
+              dispatch({ type: "order/create", order: mapped });
+              claimMyOrderId(mapped.id);
+              return mapped;
+            }
+          } catch {
+            // abaikan
+          }
+        }
+        return null;
+      },
+
+      // Cari pesanan berdasarkan Kode Pesanan + Kode Rahasia (PIN 6 Digit) atau Nomor WhatsApp
+      findOrderByCodeAndVerify: async (orderCode, verifyInput) => {
+        const cleanCode = String(orderCode || "").trim().toUpperCase();
+        const cleanRaw = String(verifyInput || "").trim();
+        const cleanDigits = cleanRaw.replace(/[^0-9]/g, "");
+        if (!cleanCode || !cleanDigits) return null;
+
+        const matchesVerify = (o) => {
+          if (!o) return false;
+          const pin = String(o.secretPin || "").trim();
+          const pinMatch = Boolean(pin && pin === cleanDigits);
+          const phoneRaw = String(o.customer?.wa || o.customer?.phone || "").replace(/[^0-9]/g, "");
+          const phoneMatch =
+            cleanDigits.length >= 8 &&
+            phoneRaw.length >= 8 &&
+            (phoneRaw.endsWith(cleanDigits.slice(-8)) || cleanDigits.endsWith(phoneRaw.slice(-8)));
+          return pinMatch || phoneMatch;
+        };
+
+        const local = state.orders.find(
+          (o) => String(o.id || "").trim().toUpperCase() === cleanCode && matchesVerify(o)
+        );
+        if (local) return local;
+
+        if (supabase) {
+          try {
+            const { data, error } = await supabase
+              .from("orders")
+              .select("*, order_items(*)")
+              .eq("id", cleanCode)
+              .maybeSingle();
+            if (!error && data) {
+              const mapped = mapDbOrder(data);
+              if (matchesVerify(mapped)) {
+                dispatch({ type: "order/create", order: mapped });
+                claimMyOrderId(mapped.id);
+                return mapped;
+              }
+            }
+          } catch {
+            // abaikan
+          }
+        }
+        return null;
+      },
+
+      // ---------- Modul Jadwal Fitting Pelanggan (public.fittings) ----------
+      fittings,
+      loadingFittings,
+      refreshFittings,
+
+      createFitting: async (fittingData) => {
+        const secretPin = fittingData.secretPin || genSecretPin();
+        const code = String(fittingData.code || "").trim().toUpperCase();
+        const nowIso = new Date().toISOString();
+
+        const newFitting = {
+          id: Date.now(),
+          code,
+          secretPin,
+          customerName: String(fittingData.customerName || "").trim(),
+          whatsapp: String(fittingData.whatsapp || "").trim(),
+          email: String(fittingData.email || "").trim() || null,
+          fittingDate: fittingData.fittingDate,
+          fittingTime: fittingData.fittingTime,
+          category: String(fittingData.category || "").trim() || "Konsultasi di butik",
+          notes: String(fittingData.notes || "").trim(),
+          status: fittingData.status || "confirmed",
+          createdAt: Date.now(),
+        };
+
+        if (supabase) {
+          try {
+            const { data, error } = await supabase
+              .from("fittings")
+              .insert({
+                code: newFitting.code,
+                secret_pin: newFitting.secretPin,
+                customer_name: newFitting.customerName,
+                whatsapp: newFitting.whatsapp,
+                email: newFitting.email,
+                fitting_date: newFitting.fittingDate,
+                fitting_time: newFitting.fittingTime,
+                category: newFitting.category,
+                notes: newFitting.notes,
+                status: newFitting.status,
+                created_at: nowIso,
+              })
+              .select()
+              .single();
+            if (!error && data) {
+              newFitting.id = data.id;
+            } else if (error) {
+              console.warn("[StoreContext] createFitting Supabase error:", error.message);
+            }
+          } catch (err) {
+            console.warn("[StoreContext] createFitting exception:", err);
+          }
+        }
+
+        setFittings((prev) => {
+          const next = [newFitting, ...prev.filter((f) => f.code !== newFitting.code)];
+          try {
+            localStorage.setItem(FITTINGS_KEY, JSON.stringify(next));
+          } catch {}
+          return next;
+        });
+
+        return newFitting;
+      },
+
+      updateFittingStatus: async (fittingCodeOrId, status) => {
+        const cleanStatus = String(status || "confirmed").trim();
+        const target = fittings.find(
+          (f) => String(f.id) === String(fittingCodeOrId) || String(f.code) === String(fittingCodeOrId)
+        );
+        if (supabase && target) {
+          try {
+            await supabase
+              .from("fittings")
+              .update({ status: cleanStatus })
+              .eq("code", target.code);
+          } catch (err) {
+            console.warn("[StoreContext] updateFittingStatus error:", err);
+          }
+        }
+        setFittings((prev) => {
+          const next = prev.map((f) =>
+            String(f.id) === String(fittingCodeOrId) || String(f.code) === String(fittingCodeOrId)
+              ? { ...f, status: cleanStatus }
+              : f
+          );
+          try {
+            localStorage.setItem(FITTINGS_KEY, JSON.stringify(next));
+          } catch {}
+          return next;
+        });
+      },
+
+      deleteFitting: async (fittingCodeOrId) => {
+        const target = fittings.find(
+          (f) => String(f.id) === String(fittingCodeOrId) || String(f.code) === String(fittingCodeOrId)
+        );
+        if (supabase && target) {
+          await supabase.from("fittings").delete().eq("code", target.code).catch(() => {});
+        }
+        setFittings((prev) => {
+          const next = prev.filter(
+            (f) => String(f.id) !== String(fittingCodeOrId) && String(f.code) !== String(fittingCodeOrId)
+          );
+          try {
+            localStorage.setItem(FITTINGS_KEY, JSON.stringify(next));
+          } catch {}
+          return next;
+        });
+      },
+
+      findFittingByCode: async (fittingCode, verifyInput) => {
+        const cleanCode = String(fittingCode || "").trim().toUpperCase();
+        const cleanDigits = String(verifyInput || "").replace(/[^0-9]/g, "");
+        if (!cleanCode || !cleanDigits) return null;
+
+        const matchesVerify = (item) => {
+          if (!item) return false;
+          const pin = String(item.secretPin || "").trim();
+          const pinMatch = Boolean(pin && pin === cleanDigits);
+          const phoneRaw = String(item.whatsapp || "").replace(/[^0-9]/g, "");
+          const phoneMatch =
+            cleanDigits.length >= 8 &&
+            phoneRaw.length >= 8 &&
+            (phoneRaw.endsWith(cleanDigits.slice(-8)) || cleanDigits.endsWith(phoneRaw.slice(-8)));
+          return pinMatch || phoneMatch;
+        };
+
+        const local = fittings.find(
+          (f) => String(f.code || "").trim().toUpperCase() === cleanCode && matchesVerify(f)
+        );
+        if (local) return local;
+
+        if (supabase) {
+          try {
+            const { data, error } = await supabase
+              .from("fittings")
+              .select("*")
+              .eq("code", cleanCode)
+              .maybeSingle();
+            if (!error && data) {
+              const mapped = mapDbFitting(data);
+              if (matchesVerify(mapped)) {
+                setFittings((prev) => {
+                  const next = [mapped, ...prev.filter((f) => f.code !== mapped.code)];
+                  try {
+                    localStorage.setItem(FITTINGS_KEY, JSON.stringify(next));
+                  } catch {}
+                  return next;
+                });
+                return mapped;
+              }
+            }
+          } catch {
+            // abaikan
+          }
+        }
+        return null;
+      },
+
+      // ---------- Modul Finansial & Target Blueprint ----------
+      expenses,
+      expenseCategories,
+      monthlyTarget,
+      refreshExpenses,
+      refreshMonthlyTarget,
+
+      addExpense: async ({ categoryName, amount, description, receiptUrl, expenseDate }) => {
+        const cleanAmount = Math.max(0, Number(amount) || 0);
+        if (!cleanAmount) throw new Error("Nominal pengeluaran harus lebih dari 0.");
+        if (!description?.trim()) throw new Error("Deskripsi pengeluaran wajib diisi.");
+
+        const newExp = {
+          id: Date.now(),
+          category_name: categoryName || "Operasional Butik",
+          amount: cleanAmount,
+          description: description.trim(),
+          receipt_url: receiptUrl || null,
+          expense_date: expenseDate || todayISO(),
+          created_at: new Date().toISOString(),
+        };
+
+        if (supabase) {
+          try {
+            const { data, error } = await supabase
+              .from("expenses")
+              .insert({
+                category_name: newExp.category_name,
+                amount: newExp.amount,
+                description: newExp.description,
+                receipt_url: newExp.receipt_url,
+                expense_date: newExp.expense_date,
+              })
+              .select()
+              .single();
+            if (!error && data) {
+              newExp.id = data.id;
+            }
+          } catch {
+            // fallback lokal
+          }
+        }
+
+        setExpenses((prev) => {
+          const next = [newExp, ...prev];
+          try {
+            localStorage.setItem(EXPENSES_KEY, JSON.stringify(next));
+          } catch {}
+          return next;
+        });
+        return newExp;
+      },
+
+      deleteExpense: async (expId) => {
+        if (supabase) {
+          await supabase.from("expenses").delete().eq("id", expId).catch(() => {});
+        }
+        setExpenses((prev) => {
+          const next = prev.filter((e) => e.id !== expId);
+          try {
+            localStorage.setItem(EXPENSES_KEY, JSON.stringify(next));
+          } catch {}
+          return next;
+        });
+      },
+
+      saveMonthlyTarget: async (targetData) => {
+        const updated = {
+          ...monthlyTarget,
+          ...targetData,
+          year: Number(targetData.year) || monthlyTarget.year,
+          month: Number(targetData.month) || monthlyTarget.month,
+          revenue_target: Number(targetData.revenue_target ?? targetData.revenueTarget ?? monthlyTarget.revenue_target),
+          booking_target: Number(targetData.booking_target ?? targetData.bookingTarget ?? monthlyTarget.booking_target),
+          profit_target: Number(targetData.profit_target ?? targetData.profitTarget ?? monthlyTarget.profit_target),
+        };
+
+        if (supabase) {
+          try {
+            await supabase
+              .from("monthly_targets")
+              .upsert(updated, { onConflict: "year,month" });
+          } catch {
+            // fallback lokal
+          }
+        }
+
+        setMonthlyTargetState(updated);
+        try {
+          localStorage.setItem(TARGETS_KEY, JSON.stringify(updated));
+        } catch {}
+        return updated;
+      },
 
       isFav: (id) => state.favorites.includes(id),
       toggleFav: (id) => dispatch({ type: "fav/toggle", id }),
@@ -1337,6 +1914,14 @@ export function StoreProvider({ children }) {
     findProduct,
     refreshProducts,
     refreshOrders,
+    expenses,
+    expenseCategories,
+    monthlyTarget,
+    refreshExpenses,
+    refreshMonthlyTarget,
+    fittings,
+    loadingFittings,
+    refreshFittings,
   ]);
 
   return <StoreCtx.Provider value={api}>{children}</StoreCtx.Provider>;

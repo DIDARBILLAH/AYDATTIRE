@@ -61,6 +61,14 @@ const PRODUCT_HEADERS = [
   { key: "ketersediaan", label: "Status Ketersediaan" },
 ];
 
+const EXPENSE_HEADERS = [
+  { key: "no", label: "No" },
+  { key: "tanggal", label: "Tanggal" },
+  { key: "kategori", label: "Kategori Pengeluaran" },
+  { key: "deskripsi", label: "Deskripsi & Rincian Biaya" },
+  { key: "nominal", label: "Nominal (Rp)", isCurrency: true },
+];
+
 export default function AdminReports() {
   const {
     state,
@@ -70,9 +78,15 @@ export default function AdminReports() {
     adminUser,
     refreshOrders,
     refreshProducts,
+    expenses,
+    expenseCategories,
+    monthlyTarget,
+    addExpense,
+    deleteExpense,
+    saveMonthlyTarget,
   } = useStore();
 
-  const [reportType, setReportType] = useState("orders"); // "orders" | "deposits" | "products"
+  const [reportType, setReportType] = useState("orders"); // "orders" | "deposits" | "products" | "expenses"
   const [periodPreset, setPeriodPreset] = useState("all"); // "all" | "today" | "7d" | "month" | "custom"
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
@@ -81,9 +95,66 @@ export default function AdminReports() {
   const [catFilter, setCatFilter] = useState("semua");
   const [toastMsg, setToastMsg] = useState("");
 
+  // State Form Pengeluaran Toko (Blueprint Bab 11 & 12)
+  const [expCategory, setExpCategory] = useState("Laundry & Dry Clean");
+  const [expAmount, setExpAmount] = useState("");
+  const [expDesc, setExpDesc] = useState("");
+  const [expDate, setExpDate] = useState(todayISO());
+  const [savingExp, setSavingExp] = useState(false);
+
+  // State Form Target Bulanan
+  const [targetRev, setTargetRev] = useState(monthlyTarget?.revenue_target || 15000000);
+  const [targetBook, setTargetBook] = useState(monthlyTarget?.booking_target || 25);
+  const [savingTarget, setSavingTarget] = useState(false);
+
   const notify = (msg) => {
     setToastMsg(msg);
     setTimeout(() => setToastMsg(""), 3200);
+  };
+
+  const handleAddExpense = async (e) => {
+    e.preventDefault();
+    if (!Number(expAmount) || Number(expAmount) <= 0) {
+      notify("Nominal pengeluaran harus lebih dari 0.");
+      return;
+    }
+    if (!expDesc.trim()) {
+      notify("Deskripsi pengeluaran wajib diisi.");
+      return;
+    }
+    setSavingExp(true);
+    try {
+      await addExpense({
+        categoryName: expCategory,
+        amount: Number(expAmount),
+        description: expDesc,
+        expenseDate: expDate,
+      });
+      notify("Catatan pengeluaran berhasil disimpan.");
+      setExpAmount("");
+      setExpDesc("");
+    } catch (err) {
+      notify(err.message || "Gagal mencatat pengeluaran.");
+    } finally {
+      setSavingExp(false);
+    }
+  };
+
+  const handleSaveTarget = async (e) => {
+    e.preventDefault();
+    setSavingTarget(true);
+    try {
+      await saveMonthlyTarget({
+        revenue_target: Number(targetRev),
+        booking_target: Number(targetBook),
+        profit_target: Math.round(Number(targetRev) * 0.65),
+      });
+      notify("Target bulanan berhasil diperbarui.");
+    } catch (err) {
+      notify(err.message || "Gagal menyimpan target.");
+    } finally {
+      setSavingTarget(false);
+    }
   };
 
   const today = todayISO();
@@ -141,6 +212,17 @@ export default function AdminReports() {
 
   // Ringkasan Statistik Laporan
   const summaryStats = useMemo(() => {
+    if (reportType === "expenses") {
+      const totalExp = (expenses || []).reduce((s, e) => s + Number(e.amount || 0), 0);
+      const laundryExp = (expenses || []).filter(e => e.category_name?.toLowerCase().includes("laundry")).reduce((s, e) => s + Number(e.amount || 0), 0);
+      return [
+        { label: "Total Pengeluaran Dicatat", value: rupiah(totalExp) },
+        { label: "Biaya Laundry & Cuci", value: rupiah(laundryExp) },
+        { label: "Target Omzet Bulanan", value: rupiah(monthlyTarget?.revenue_target || 15000000) },
+        { label: "Jumlah Transaksi Biaya", value: `${(expenses || []).length} Catatan` },
+      ];
+    }
+
     if (reportType === "products") {
       const total = filteredProducts.length;
       const available = filteredProducts.filter((p) => !p?.booked).length;
@@ -198,27 +280,40 @@ export default function AdminReports() {
       { label: "Total Kas Diterima", value: rupiah(totalKasMasuk) },
       { label: "Sisa Pelunasan / Piutang", value: rupiah(totalPiutang) },
     ];
-  }, [reportType, filteredOrders, filteredProducts]);
+  }, [reportType, filteredOrders, filteredProducts, expenses, monthlyTarget]);
 
   const activeHeaders =
     reportType === "products"
       ? PRODUCT_HEADERS
       : reportType === "deposits"
       ? DEPOSIT_HEADERS
+      : reportType === "expenses"
+      ? EXPENSE_HEADERS
       : ORDER_HEADERS;
 
   const activeRows = useMemo(() => {
     if (reportType === "products") {
       return buildProductReportRows(filteredProducts, getCategoryLabel);
     }
+    if (reportType === "expenses") {
+      return (expenses || []).map((e, idx) => ({
+        id: e.id,
+        no: idx + 1,
+        tanggal: fmtDate(e.expense_date || today),
+        kategori: e.category_name,
+        deskripsi: e.description,
+        nominal: e.amount,
+      }));
+    }
     return buildOrderReportRows(filteredOrders);
-  }, [reportType, filteredProducts, filteredOrders, getCategoryLabel]);
+  }, [reportType, filteredProducts, filteredOrders, expenses, today, getCategoryLabel]);
 
   const reportMeta = useMemo(() => {
     const titles = {
       orders: "Laporan Transaksi & Pendapatan Sewa Kebaya",
       deposits: "Laporan Jaminan Deposit & Pengembalian Dana",
       products: "Laporan Inventaris & Katalog Busana AYDATTIRE",
+      expenses: "Laporan Pengeluaran Toko & Target Bulanan",
     };
     const presetLabels = {
       all: "Semua Periode",
@@ -230,7 +325,9 @@ export default function AdminReports() {
     return {
       title: titles[reportType] || titles.orders,
       subtitle:
-        reportType === "products"
+        reportType === "expenses"
+          ? `Pencatatan Biaya Laundry & Operasional Butik`
+          : reportType === "products"
           ? `Kategori: ${catFilter === "semua" ? "Semua Kategori" : getCategoryLabel(catFilter)}`
           : `Periode: ${presetLabels[periodPreset]} · Status: ${
               statusFilter === "semua"
@@ -321,6 +418,7 @@ export default function AdminReports() {
             { id: "orders", label: "Transaksi & Pendapatan", icon: "receipt_long" },
             { id: "deposits", label: "Jaminan & Refund Deposit", icon: "currency_exchange" },
             { id: "products", label: "Inventaris Katalog Kebaya", icon: "inventory_2" },
+            { id: "expenses", label: "Pengeluaran & Target Toko", icon: "payments" },
           ].map((tab) => (
             <button
               key={tab.id}
@@ -371,9 +469,107 @@ export default function AdminReports() {
         </div>
       </div>
 
-      {/* Filter Parameter Laporan */}
+      {/* Filter Parameter Laporan / Form Pengeluaran */}
       <div className="panel admin-report-filters">
-        {reportType === "products" ? (
+        {reportType === "expenses" ? (
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: "20px" }}>
+            {/* Form Catat Pengeluaran */}
+            <form onSubmit={handleAddExpense} style={{ background: "#fcf8f6", padding: "16px", borderRadius: 8, border: "1px solid var(--line)" }}>
+              <h4 style={{ margin: "0 0 10px", fontSize: "0.95rem", color: "var(--maroon-dark)", display: "flex", alignItems: "center", gap: 6 }}>
+                <span className="material-symbols-rounded" style={{ fontSize: 18 }}>add_circle</span>
+                <span>Catat Pengeluaran Toko / Laundry</span>
+              </h4>
+              <div style={{ display: "grid", gap: 8 }}>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                  <div>
+                    <label style={{ fontSize: "0.78rem", fontWeight: 600 }}>Kategori Biaya</label>
+                    <select
+                      value={expCategory}
+                      onChange={(e) => setExpCategory(e.target.value)}
+                      style={{ width: "100%", padding: "6px 8px", fontSize: "0.82rem", borderRadius: 6, border: "1px solid var(--line)" }}
+                    >
+                      {(expenseCategories || []).map((cat) => (
+                        <option key={cat} value={cat}>{cat}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label style={{ fontSize: "0.78rem", fontWeight: 600 }}>Nominal Biaya (Rp)</label>
+                    <input
+                      type="number"
+                      min="1000"
+                      step="1000"
+                      placeholder="Contoh: 150000"
+                      value={expAmount}
+                      onChange={(e) => setExpAmount(e.target.value)}
+                      style={{ width: "100%", padding: "6px 8px", fontSize: "0.82rem", borderRadius: 6, border: "1px solid var(--line)" }}
+                    />
+                  </div>
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 140px", gap: 8 }}>
+                  <div>
+                    <label style={{ fontSize: "0.78rem", fontWeight: 600 }}>Deskripsi / Rincian</label>
+                    <input
+                      type="text"
+                      placeholder="Contoh: Dry clean 3 kebaya & setrika uap..."
+                      value={expDesc}
+                      onChange={(e) => setExpDesc(e.target.value)}
+                      style={{ width: "100%", padding: "6px 8px", fontSize: "0.82rem", borderRadius: 6, border: "1px solid var(--line)" }}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: "0.78rem", fontWeight: 600 }}>Tanggal</label>
+                    <input
+                      type="date"
+                      value={expDate}
+                      onChange={(e) => setExpDate(e.target.value)}
+                      style={{ width: "100%", padding: "6px 8px", fontSize: "0.82rem", borderRadius: 6, border: "1px solid var(--line)" }}
+                    />
+                  </div>
+                </div>
+                <button type="submit" className="btn btn-primary btn-sm" disabled={savingExp} style={{ marginTop: 4, justifyContent: "center" }}>
+                  <span className="material-symbols-rounded">save</span>
+                  <span>{savingExp ? "Menyimpan…" : "Simpan Pengeluaran"}</span>
+                </button>
+              </div>
+            </form>
+
+            {/* Form Target Bulanan */}
+            <form onSubmit={handleSaveTarget} style={{ background: "#fcf8f6", padding: "16px", borderRadius: 8, border: "1px solid var(--line)" }}>
+              <h4 style={{ margin: "0 0 10px", fontSize: "0.95rem", color: "var(--maroon-dark)", display: "flex", alignItems: "center", gap: 6 }}>
+                <span className="material-symbols-rounded" style={{ fontSize: 18 }}>flag</span>
+                <span>Atur Target Omzet Bulanan (Bulan {monthlyTarget?.month || new Date().getMonth() + 1})</span>
+              </h4>
+              <div style={{ display: "grid", gap: 8 }}>
+                <div>
+                  <label style={{ fontSize: "0.78rem", fontWeight: 600 }}>Target Omzet Rental (Rp)</label>
+                  <input
+                    type="number"
+                    min="1000000"
+                    step="500000"
+                    value={targetRev}
+                    onChange={(e) => setTargetRev(e.target.value)}
+                    style={{ width: "100%", padding: "6px 8px", fontSize: "0.82rem", borderRadius: 6, border: "1px solid var(--line)" }}
+                  />
+                </div>
+                <div>
+                  <label style={{ fontSize: "0.78rem", fontWeight: 600 }}>Target Jumlah Booking Selesai</label>
+                  <input
+                    type="number"
+                    min="1"
+                    value={targetBook}
+                    onChange={(e) => setTargetBook(e.target.value)}
+                    style={{ width: "100%", padding: "6px 8px", fontSize: "0.82rem", borderRadius: 6, border: "1px solid var(--line)" }}
+                  />
+                </div>
+                <button type="submit" className="btn btn-gold btn-sm" disabled={savingTarget} style={{ marginTop: 4, justifyContent: "center" }}>
+                  <span className="material-symbols-rounded">check</span>
+                  <span>{savingTarget ? "Menyimpan…" : "Simpan Target Bulanan"}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        ) : reportType === "products" ? (
           <div className="admin-filter-pills">
             <span className="icon-inline muted" style={{ fontSize: ".85rem" }}>
               <span className="material-symbols-rounded">filter_list</span>
@@ -518,6 +714,7 @@ export default function AdminReports() {
                       {h.label}
                     </th>
                   ))}
+                  {reportType === "expenses" && <th style={{ textAlign: "center", width: 80 }}>Aksi</th>}
                 </tr>
               </thead>
               <tbody>
@@ -534,6 +731,24 @@ export default function AdminReports() {
                         )}
                       </td>
                     ))}
+                    {reportType === "expenses" && (
+                      <td style={{ textAlign: "center" }}>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-xs"
+                          style={{ color: "var(--maroon)", padding: "2px 6px" }}
+                          onClick={() => {
+                            if (window.confirm(`Hapus catatan pengeluaran "${row.deskripsi}"?`)) {
+                              deleteExpense(row.id);
+                              notify("Catatan pengeluaran berhasil dihapus.");
+                            }
+                          }}
+                          title="Hapus Pengeluaran"
+                        >
+                          <span className="material-symbols-rounded" style={{ fontSize: 17 }}>delete</span>
+                        </button>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>

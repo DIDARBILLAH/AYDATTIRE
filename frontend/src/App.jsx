@@ -52,6 +52,8 @@ export default function App() {
           <Route path="/pembayaran/:orderId" element={<Payment />} />
           <Route path="/pesanan/:orderId/selesai" element={<OrderSuccess />} />
           <Route path="/pesanan" element={<Orders />} />
+          <Route path="/track/:token" element={<Orders />} />
+          <Route path="/track" element={<Orders />} />
           <Route path="/fitting" element={<Fitting />} />
           <Route path="/cara-sewa" element={<HowToRent />} />
           <Route path="/kontak" element={<Contact />} />

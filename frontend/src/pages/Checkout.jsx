@@ -3,6 +3,8 @@ import { Link, Navigate, useNavigate } from "react-router-dom";
 import { useStore } from "../context/StoreContext";
 import { BANKS, defaultCustomSize, DP_RATE, PAYMENT_HOLD_MINUTES, RENTAL_TYPES } from "../data/products";
 import { buildSchedule, calcTotals, checkEventDate, fmtDateLong, itemRentalPrice, rupiah } from "../utils/format";
+import { applyKtpWatermark } from "../utils/watermarkKtp";
+import { sendOrderInvoiceEmail } from "../utils/sendEmail";
 import Stepper from "../components/Stepper";
 import ScheduleTimeline from "../components/ScheduleTimeline";
 
@@ -25,7 +27,7 @@ const Option = ({ name, value, checked, onChange, title, desc, extra, disabled }
 
 export default function Checkout() {
   const navigate = useNavigate();
-  const { state, cartItems, bookedDatesByProduct, setItemCustomSize, createOrder, clearCart, scheduleFilter } = useStore();
+  const { state, cartItems, bookedDatesByProduct, setItemCustomSize, createOrder, uploadFile, clearCart, scheduleFilter } = useStore();
   const sched = state.cart.schedule || (scheduleFilter?.eventDate ? {
     type: scheduleFilter.deliveryType || scheduleFilter.type || "dalam_kota",
     deliveryType: scheduleFilter.deliveryType || scheduleFilter.type || "dalam_kota",
@@ -45,7 +47,31 @@ export default function Checkout() {
   const [errors, setErrors] = useState({});
   const [submitting, setSubmitting] = useState(false);
   const [submitErr, setSubmitErr] = useState("");
+  const [ktpFile, setKtpFile] = useState(null);
+  const [ktpPreview, setKtpPreview] = useState("");
+  const [ktpWatermarkText, setKtpWatermarkText] = useState("");
+  const [ktpProcessing, setKtpProcessing] = useState(false);
   const set = (k) => (e) => setF((s) => ({ ...s, [k]: e.target.type === "checkbox" ? e.target.checked : e.target.value }));
+
+  const handleKtpChange = async (e) => {
+    const rawFile = e.target.files?.[0];
+    if (!rawFile) return;
+    setKtpProcessing(true);
+    setErrors((prev) => ({ ...prev, ktp: "" }));
+    try {
+      const { file: watermarkedFile, previewUrl, watermarkText } = await applyKtpWatermark(rawFile);
+      setKtpFile(watermarkedFile);
+      setKtpPreview(previewUrl);
+      setKtpWatermarkText(watermarkText);
+    } catch (err) {
+      setKtpFile(null);
+      setKtpPreview("");
+      setKtpWatermarkText("");
+      setErrors((prev) => ({ ...prev, ktp: err.message || "Gagal memproses foto KTP." }));
+    } finally {
+      setKtpProcessing(false);
+    }
+  };
 
   if (!cartItems.length || !sched) return <Navigate to="/keranjang" replace />;
 
@@ -64,6 +90,9 @@ export default function Checkout() {
       if (!f.address.trim()) e.address = "Alamat pengiriman wajib diisi.";
       if (!f.city.trim()) e.city = "Kota wajib diisi.";
       if (!/^\d{5}$/.test(f.zip)) e.zip = "Kode pos 5 digit.";
+    }
+    if (security === "ktp" && !ktpFile) {
+      e.ktp = "Foto KTP wajib diunggah jika memilih jaminan KTP.";
     }
     if (security === "deposit") {
       if (!/^\d{6,16}$/.test(f.refundNumber.replace(/\s/g, ""))) e.refundNumber = "Nomor rekening 6–16 digit.";
@@ -84,8 +113,15 @@ export default function Checkout() {
     }
     setSubmitting(true);
     try {
+      const orderId = genOrderNumber();
+      let ktpUrl = null;
+      if (security === "ktp" && ktpFile) {
+        const up = await uploadFile(ktpFile, "ktp", orderId);
+        ktpUrl = up?.isRemote ? (up.publicUrl || up.url) : (ktpPreview || up?.url || null);
+      }
+
       const order = await createOrder({
-        id: genOrderNumber(),
+        id: orderId,
         customer: { name: f.name.trim(), wa: f.wa.trim(), email: f.email.trim(), address: f.address.trim(), city: f.city.trim(), zip: f.zip, note: f.note.trim() },
         type: sched.type,
         eventDate: sched.eventDate,
@@ -105,10 +141,17 @@ export default function Checkout() {
           };
         }),
         security,
+        ktpUrl,
         payment: f.payment,
         totals,
         refund: security === "deposit" ? { bank: f.refundBank, number: f.refundNumber.replace(/\s/g, ""), holder: f.refundHolder.trim() } : null,
       });
+
+      // Kirim email invoice + Kode Pesanan + PIN Rahasia secara otomatis (non-blocking)
+      if (order?.customer?.email) {
+        sendOrderInvoiceEmail(order).catch(() => {});
+      }
+
       clearCart();
       navigate(`/pembayaran/${order.id}`, { replace: true });
     } catch (err) {
@@ -186,6 +229,76 @@ export default function Checkout() {
                 title="Deposit Uang" desc="Dikembalikan 1x24 jam setelah inspeksi busana." extra={rupiah(cartItems.reduce((s, i) => s + i.product.deposit, 0))} />
             </div>
             {isLuar && <p className="hint">Sewa luar kota wajib memakai deposit uang (KTP tidak diterima).</p>}
+
+            {security === "ktp" && !isLuar && (
+              <div className="refund-box" style={{ marginTop: 14 }}>
+                <h4>Unggah Foto KTP (Otomatis Ber-Watermark Keamanan) *</h4>
+                <p className="hint" style={{ marginTop: 0, marginBottom: 12 }}>
+                  Demi keamanan data pribadi Anda, foto KTP otomatis diberi watermark diagonal semi-transparan{" "}
+                  <strong>“VERIFIKASI SEWA AYDATTIRE - [TANGGAL]”</strong> langsung di browser sebelum diunggah.
+                </p>
+                <div className={`fit-row ${errors.ktp ? "has-err" : ""}`}>
+                  <label className={`upload ${ktpFile ? "has" : ""}`} style={{ cursor: "pointer" }}>
+                    <input
+                      type="file"
+                      name="ktp"
+                      accept="image/*"
+                      onChange={handleKtpChange}
+                      disabled={ktpProcessing}
+                    />
+                    {ktpProcessing ? (
+                      <>
+                        <span className="spinner dark" />
+                        <span><strong>Memproses watermark keamanan…</strong><small>Mohon tunggu sebentar</small></span>
+                      </>
+                    ) : ktpFile ? (
+                      <>
+                        <span className="upload-ic">🪪</span>
+                        <span>
+                          <strong>{ktpFile.name}</strong>
+                          <small>Watermark aktif · Klik untuk ganti foto KTP</small>
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <span className="upload-ic">⬆</span>
+                        <span>
+                          <strong>Pilih / Ambil Foto KTP *</strong>
+                          <small>Wajib · Format JPG, PNG, atau WebP · maks. 8 MB</small>
+                        </span>
+                      </>
+                    )}
+                  </label>
+                  {err("ktp")}
+                </div>
+
+                {ktpPreview && (
+                  <div style={{ marginTop: 12, padding: 10, background: "#fff", borderRadius: 10, border: "1px solid var(--border)" }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8, gap: 8, flexWrap: "wrap" }}>
+                      <small style={{ color: "var(--green)", fontWeight: 600 }}>
+                        ✓ Pratinjau Foto KTP Ber-Watermark ({ktpWatermarkText})
+                      </small>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => {
+                          setKtpFile(null);
+                          setKtpPreview("");
+                          setKtpWatermarkText("");
+                        }}
+                      >
+                        Hapus Foto
+                      </button>
+                    </div>
+                    <img
+                      src={ktpPreview}
+                      alt="Pratinjau KTP dengan watermark keamanan AYDATTIRE"
+                      style={{ width: "100%", maxHeight: 240, objectFit: "contain", borderRadius: 8, background: "#f8fafc" }}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
 
             {security === "deposit" && (
               <div className="refund-box">

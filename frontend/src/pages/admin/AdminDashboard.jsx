@@ -17,6 +17,13 @@ export default function AdminDashboard() {
   const {
     state,
     products,
+    expenses,
+    monthlyTarget,
+    fittings,
+    loadingFittings,
+    refreshFittings,
+    updateFittingStatus,
+    deleteFitting,
     refreshOrders,
     refreshProducts,
     loadingOrders,
@@ -33,7 +40,7 @@ export default function AdminDashboard() {
       : o,
   );
 
-  // 1. Total Pendapatan (dari pesanan terkonfirmasi/aktif/dikembalikan/selesai)
+  // 1. Total Pendapatan Diterima (dari pesanan terkonfirmasi/aktif/dikembalikan/selesai)
   const confirmedOrders = orders.filter((o) =>
     ["paid", "active", "returned", "completed"].includes(o?.status),
   );
@@ -45,19 +52,30 @@ export default function AdminDashboard() {
     return sum + rev;
   }, 0);
 
-  // 2. Pesanan Aktif (Terkonfirmasi, Sedang Disewa, atau Dikembalikan dalam proses inspeksi)
+  // 2. Total Pengeluaran Operasional Toko (Blueprint Bab 11 & 12)
+  const safeExpenses = Array.isArray(expenses) ? expenses : [];
+  const totalExpenses = safeExpenses.reduce((sum, e) => sum + Number(e?.amount || 0), 0);
+
+  // 3. Laba Operasional Sederhana (Kas Diterima - Pengeluaran Tercatat)
+  const operationalProfit = totalRevenue - totalExpenses;
+
+  // 4. Target Omzet Bulanan
+  const targetRevenue = Number(monthlyTarget?.revenue_target || 15000000);
+  const targetPct = targetRevenue > 0 ? Math.min(999, Math.round((totalRevenue / targetRevenue) * 100)) : 0;
+
+  // 5. Pesanan Aktif (Terkonfirmasi, Sedang Disewa, atau Dikembalikan dalam proses inspeksi)
   const activeOrdersCount = orders.filter((o) =>
     ["paid", "active", "returned"].includes(o?.status),
   ).length;
 
-  // 3. Pesanan Menunggu Verifikasi Pembayaran (atau baru unggah bukti transfer)
+  // 6. Pesanan Menunggu Verifikasi Pembayaran (atau baru unggah bukti transfer)
   const pendingVerificationCount = orders.filter(
     (o) =>
       o?.status === "pending" ||
       (o?.status === "paid" && o?.proofUrl && !o?.verifiedByAdmin),
   ).length;
 
-  // 4. Total Katalog Kebaya & Ketersediaan
+  // Total Katalog Kebaya & Ketersediaan
   const totalProducts = safeProducts.length;
   const availableProducts = safeProducts.filter((p) => !p?.booked).length;
 
@@ -69,10 +87,13 @@ export default function AdminDashboard() {
   );
 
   const recentOrders = orders.slice(0, 6);
+  const safeFittings = Array.isArray(fittings) ? fittings : [];
+  const recentFittings = safeFittings.slice(0, 8);
 
   const handleRefreshAll = () => {
     refreshProducts?.();
     refreshOrders?.();
+    refreshFittings?.();
   };
 
   return (
@@ -80,10 +101,9 @@ export default function AdminDashboard() {
       <div className="admin-page-head">
         <div>
           <span className="eyebrow">Dashboard Ringkasan</span>
-          <h1>Overview Operasional</h1>
+          <h1>Overview Operasional &amp; Finansial</h1>
           <p className="muted-dark">
-            Ringkasan pendapatan, pesanan aktif, verifikasi pembayaran, dan
-            inventaris busana.
+            Ringkasan omzet kas diterima, pengeluaran butik, laba operasional riil, dan jadwal keluar-masuk kebaya.
           </p>
         </div>
         <div className="admin-head-actions">
@@ -100,6 +120,10 @@ export default function AdminDashboard() {
                 : "Muat Ulang Data"}
             </span>
           </button>
+          <Link to="/admin/laporan" className="btn btn-gold btn-sm">
+            <span className="material-symbols-rounded">analytics</span>
+            <span>Laporan Keuangan</span>
+          </Link>
           <Link to="/admin/produk" className="btn btn-primary btn-sm">
             <span className="material-symbols-rounded">add_circle</span>
             <span>Tambah Kebaya</span>
@@ -107,24 +131,63 @@ export default function AdminDashboard() {
         </div>
       </div>
 
-      {/* 4 Kartu Statistik Utama */}
-      <div className="admin-stats-grid">
+      {/* 6 Kartu Statistik Utama (Blueprint Bab 11 & 12) */}
+      <div className="admin-stats-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))" }}>
         <div className="admin-stat-card">
           <div className="asc-top">
-            <span className="asc-label">Total Pendapatan Masuk</span>
+            <span className="asc-label">Total Kas Diterima</span>
             <span className="asc-icon gold">
               <span className="material-symbols-rounded">payments</span>
             </span>
           </div>
           <strong className="asc-value">{rupiah(totalRevenue)}</strong>
           <small className="asc-sub">
-            {confirmedOrders.length} transaksi terkonfirmasi
+            {confirmedOrders.length} transaksi sewa terkonfirmasi
           </small>
         </div>
 
         <div className="admin-stat-card">
           <div className="asc-top">
-            <span className="asc-label">Pesanan Aktif (Sedang Disewa)</span>
+            <span className="asc-label">Pengeluaran Operasional</span>
+            <span className="asc-icon warn">
+              <span className="material-symbols-rounded">receipt_long</span>
+            </span>
+          </div>
+          <strong className="asc-value">{rupiah(totalExpenses)}</strong>
+          <small className="asc-sub">
+            Laundry, jahit payet, packaging &amp; butik
+          </small>
+        </div>
+
+        <div className="admin-stat-card">
+          <div className="asc-top">
+            <span className="asc-label">Laba Bersih Sederhana</span>
+            <span className="asc-icon green">
+              <span className="material-symbols-rounded">trending_up</span>
+            </span>
+          </div>
+          <strong className="asc-value" style={{ color: operationalProfit >= 0 ? "var(--green)" : "var(--maroon)" }}>
+            {rupiah(operationalProfit)}
+          </strong>
+          <small className="asc-sub">Kas masuk dikurangi biaya tercatat</small>
+        </div>
+
+        <div className="admin-stat-card">
+          <div className="asc-top">
+            <span className="asc-label">Target Omzet ({monthlyTarget?.month || new Date().getMonth() + 1}/{monthlyTarget?.year || new Date().getFullYear()})</span>
+            <span className="asc-icon gold">
+              <span className="material-symbols-rounded">flag</span>
+            </span>
+          </div>
+          <strong className="asc-value">{targetPct}%</strong>
+          <small className="asc-sub">
+            {rupiah(totalRevenue)} dari target {rupiah(targetRevenue)}
+          </small>
+        </div>
+
+        <div className="admin-stat-card">
+          <div className="asc-top">
+            <span className="asc-label">Pesanan Aktif (Disewa)</span>
             <span className="asc-icon maroon">
               <span className="material-symbols-rounded">shopping_bag</span>
             </span>
@@ -145,20 +208,6 @@ export default function AdminDashboard() {
             <Link to="/admin/pesanan" className="link-btn">
               Cek &amp; verifikasi pesanan →
             </Link>
-          </small>
-        </div>
-
-        <div className="admin-stat-card">
-          <div className="asc-top">
-            <span className="asc-label">Total Katalog Kebaya</span>
-            <span className="asc-icon green">
-              <span className="material-symbols-rounded">inventory_2</span>
-            </span>
-          </div>
-          <strong className="asc-value">{totalProducts}</strong>
-          <small className="asc-sub">
-            {availableProducts} tersedia ·{" "}
-            {Math.max(0, totalProducts - availableProducts)} penuh
           </small>
         </div>
       </div>
@@ -331,6 +380,116 @@ export default function AdminDashboard() {
                         >
                           Kelola
                         </Link>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* Tabel Jadwal Fitting Pelanggan */}
+      <div className="panel" style={{ marginTop: 22 }}>
+        <div className="panel-head">
+          <div>
+            <h3>Jadwal Fitting Pelanggan</h3>
+            <small className="muted-dark">
+              {safeFittings.length} total booking fitting tercatat di Supabase
+            </small>
+          </div>
+          <button
+            type="button"
+            className="btn btn-outline btn-sm"
+            onClick={() => refreshFittings?.()}
+            disabled={loadingFittings}
+          >
+            {loadingFittings ? "Memuat…" : "Segarkan Fitting"}
+          </button>
+        </div>
+
+        {!recentFittings.length ? (
+          <div className="empty" style={{ padding: "36px 20px" }}>
+            <p>Belum ada jadwal fitting pelanggan yang masuk.</p>
+          </div>
+        ) : (
+          <div className="admin-table-wrap">
+            <table className="admin-table">
+              <thead>
+                <tr>
+                  <th>Kode &amp; PIN</th>
+                  <th>Pelanggan</th>
+                  <th>Tanggal &amp; Sesi</th>
+                  <th>Busana / Kategori</th>
+                  <th>Status</th>
+                  <th className="r">Aksi</th>
+                </tr>
+              </thead>
+              <tbody>
+                {recentFittings.map((fit) => {
+                  const fitBadge =
+                    fit.status === "completed"
+                      ? { label: "Selesai", cls: "paid" }
+                      : fit.status === "cancelled"
+                      ? { label: "Dibatalkan", cls: "off" }
+                      : fit.status === "pending"
+                      ? { label: "Menunggu", cls: "pending" }
+                      : { label: "Terkonfirmasi", cls: "paid" };
+                  return (
+                    <tr key={fit.code || fit.id}>
+                      <td>
+                        <span className="mono order-no">{fit.code}</span>
+                        {fit.secretPin && (
+                          <small className="block-muted mono">PIN: {fit.secretPin}</small>
+                        )}
+                      </td>
+                      <td>
+                        <strong>{fit.customerName || "-"}</strong>
+                        <small className="block-muted">{fit.whatsapp || "-"}</small>
+                        {fit.email && <small className="block-muted">{fit.email}</small>}
+                      </td>
+                      <td>
+                        <strong>{fit.fittingDate ? fmtDate(fit.fittingDate) : "-"}</strong>
+                        <small className="block-muted">{fit.fittingTime || "-"} WIB</small>
+                      </td>
+                      <td>
+                        <span>{fit.category || "Konsultasi di butik"}</span>
+                        {fit.notes && (
+                          <small className="block-muted">“{fit.notes}”</small>
+                        )}
+                      </td>
+                      <td>
+                        <span className={`status-badge ${fitBadge.cls}`}>
+                          {fitBadge.label}
+                        </span>
+                      </td>
+                      <td className="r">
+                        <div style={{ display: "inline-flex", gap: 6, alignItems: "center", flexWrap: "wrap", justifyContent: "flex-end" }}>
+                          <select
+                            aria-label={`Ubah status fitting ${fit.code}`}
+                            value={fit.status || "confirmed"}
+                            onChange={(e) => updateFittingStatus?.(fit.code, e.target.value)}
+                            style={{ padding: "5px 8px", borderRadius: 6, border: "1px solid var(--border)", fontSize: "0.82rem" }}
+                          >
+                            <option value="pending">Menunggu</option>
+                            <option value="confirmed">Terkonfirmasi</option>
+                            <option value="completed">Selesai</option>
+                            <option value="cancelled">Dibatalkan</option>
+                          </select>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            title="Hapus jadwal fitting"
+                            onClick={() => {
+                              if (window.confirm(`Hapus jadwal fitting ${fit.code}?`)) {
+                                deleteFitting?.(fit.code);
+                              }
+                            }}
+                          >
+                            Hapus
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );

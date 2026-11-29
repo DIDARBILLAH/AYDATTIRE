@@ -54,8 +54,23 @@ export default function OrderSuccess() {
           <div className="result-icon ok" aria-hidden="true">✓</div>
           <span className="eyebrow">{o.payment === "dp" ? "DP Diterima" : "Pembayaran Lunas"}</span>
           <h2>Terima kasih, {o.customer.name.split(" ")[0]}!</h2>
-          <p className="muted-dark">Tanggal sewa Anda resmi terkunci. Simpan nomor pesanan di bawah.</p>
+          <p className="muted-dark">Tanggal sewa Anda resmi terkunci. Simpan nomor pesanan &amp; PIN rahasia di bawah.</p>
           <div className="ticket-code">{o.id}</div>
+          {o.secretPin && (
+            <div style={{ marginTop: 10, display: "inline-flex", alignItems: "center", gap: 8, background: "#fef3c7", color: "#92400e", padding: "6px 14px", borderRadius: 8, border: "1px solid #fde68a", fontSize: "0.9rem" }}>
+              <span>PIN Rahasia Pelacakan:</span>
+              <strong className="mono" style={{ letterSpacing: "0.12em", fontSize: "1.05rem" }}>{o.secretPin}</strong>
+            </div>
+          )}
+          {o.trackingToken && (
+            <div style={{ marginTop: "14px", background: "#f8fafc", padding: "12px 16px", borderRadius: "8px", border: "1px dashed #cbd5e1", display: "inline-block" }}>
+              <div style={{ fontSize: "0.85rem", color: "#64748b", marginBottom: "4px" }}>Tautan Pelacakan Pesanan Resmi (Guest Tracking):</div>
+              <code style={{ fontSize: "0.88rem", fontWeight: 600, color: "#0f172a" }}>{window.location.origin}/track/{o.trackingToken}</code>
+              <div style={{ marginTop: "8px", display: "flex", gap: "8px", justifyContent: "center" }}>
+                <Link to={`/track/${o.trackingToken}`} className="btn btn-outline btn-sm">Buka Status Pesanan →</Link>
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="invoice panel">

@@ -101,3 +101,65 @@ export function calcTotals({ items, type, security, payment }) {
 
 export const genCode = (prefix, len = 6) =>
   prefix + "-" + Math.random().toString(36).slice(2, 2 + len).toUpperCase().padEnd(len, "0");
+
+// PIN Rahasia 6 Digit untuk pelacakan pesanan & fitting tanpa login
+export const genSecretPin = () => String(Math.floor(100000 + Math.random() * 900000));
+
+// Token tracking acak kriptografis (Blueprint Bab 7.3)
+export function genTrackingToken() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return "trk_" + crypto.randomUUID().replace(/-/g, "");
+  }
+  return "trk_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 12) + Math.random().toString(36).slice(2, 12);
+}
+
+// 10 Status Operasional Booking Blueprint
+export const BOOKING_STATUSES = [
+  { key: "pending_payment",  label: "Menunggu Pembayaran",   cls: "pending", icon: "pending_actions" },
+  { key: "confirmed",        label: "Terkonfirmasi",         cls: "paid",    icon: "verified" },
+  { key: "preparing",        label: "Sedang Disiapkan",      cls: "info",    icon: "inventory" },
+  { key: "ready_for_pickup", label: "Siap Diambil di Butik", cls: "info",    icon: "storefront" },
+  { key: "shipped",          label: "Dalam Pengiriman",      cls: "info",    icon: "local_shipping" },
+  { key: "rented",           label: "Sedang Disewa",         cls: "paid",    icon: "dry_cleaning" },
+  { key: "return_process",   label: "Inspeksi Pengembalian", cls: "warn",    icon: "assignment_late" },
+  { key: "completed",        label: "Selesai",               cls: "paid",    icon: "check_circle" },
+  { key: "cancelled",        label: "Dibatalkan",            cls: "off",     icon: "cancel" },
+  { key: "expired",          label: "Kedaluwarsa",           cls: "off",     icon: "timer_off" },
+];
+
+// 6 Status Pembayaran Blueprint
+export const PAYMENT_STATUSES = [
+  { key: "unpaid",             label: "Belum Dibayar",        cls: "pending", badge: "badge-unpaid" },
+  { key: "partial",            label: "DP Diterima (Sebagian)", cls: "warn",   badge: "badge-partial" },
+  { key: "paid",               label: "Lunas",                cls: "paid",    badge: "badge-paid" },
+  { key: "failed",             label: "Pembayaran Gagal",     cls: "off",     badge: "badge-failed" },
+  { key: "refunded",           label: "Deposit Dikembalikan", cls: "info",    badge: "badge-refunded" },
+  { key: "partially_refunded", label: "Dipotong Denda",       cls: "off",     badge: "badge-penalized" },
+];
+
+export function mapLegacyToDualStatus(status, payment, isVerified = false) {
+  let booking_status = "pending_payment";
+  let payment_status = "unpaid";
+
+  if (status === "paid") {
+    booking_status = "confirmed";
+    payment_status = payment === "dp" ? (isVerified ? "partial" : "unpaid") : (isVerified ? "paid" : "unpaid");
+  } else if (status === "active") {
+    booking_status = "rented";
+    payment_status = payment === "dp" && !isVerified ? "partial" : "paid";
+  } else if (status === "returned") {
+    booking_status = "return_process";
+    payment_status = "paid";
+  } else if (status === "completed") {
+    booking_status = "completed";
+    payment_status = "paid";
+  } else if (status === "expired") {
+    booking_status = "expired";
+    payment_status = "failed";
+  } else if (status === "cancelled") {
+    booking_status = "cancelled";
+    payment_status = "unpaid";
+  }
+
+  return { booking_status, payment_status };
+}

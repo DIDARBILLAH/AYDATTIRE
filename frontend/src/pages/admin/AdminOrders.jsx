@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useStore } from "../../context/StoreContext";
 import { RENTAL_TYPES } from "../../data/products";
-import { fmtDate, fmtDateLong, rupiah, todayISO } from "../../utils/format";
+import { fmtDate, fmtDateLong, rupiah, todayISO, BOOKING_STATUSES, PAYMENT_STATUSES } from "../../utils/format";
 import {
   buildOrderReportRows,
   exportToCSV,
@@ -113,6 +113,64 @@ export default function AdminOrders() {
   const notify = (msg) => {
     setActionMsg(msg);
     setTimeout(() => setActionMsg(""), 3000);
+  };
+
+  const [inspectionModal, setInspectionModal] = useState(null);
+
+  const handleBookingStatusChange = async (order, nextStatus) => {
+    setSavingId(order.id);
+    try {
+      await updateOrder(order.id, { bookingStatus: nextStatus });
+      const stLabel = BOOKING_STATUSES.find((s) => s.key === nextStatus)?.label || nextStatus;
+      notify(`Status operasional ${order.id} diubah menjadi "${stLabel}".`);
+    } catch (err) {
+      notify(err.message || "Gagal memperbarui status operasional.");
+    } finally {
+      setSavingId(null);
+    }
+  };
+
+  const handlePaymentStatusChange = async (order, nextPayStatus) => {
+    setSavingId(order.id);
+    try {
+      await updateOrder(order.id, { paymentStatus: nextPayStatus });
+      const pLabel = PAYMENT_STATUSES.find((p) => p.key === nextPayStatus)?.label || nextPayStatus;
+      notify(`Status pembayaran ${order.id} diubah menjadi "${pLabel}".`);
+    } catch (err) {
+      notify(err.message || "Gagal memperbarui status pembayaran.");
+    } finally {
+      setSavingId(null);
+    }
+  };
+
+  const handleSaveInspection = async () => {
+    if (!inspectionModal) return;
+    const { order, cleanFabric, trimsIntact, accessoriesComplete, penalty, notes } = inspectionModal;
+    setSavingId(order.id);
+    try {
+      const penaltyNum = Math.max(0, Number(penalty) || 0);
+      const nextDepStatus = penaltyNum > 0 ? "penalized" : "refunded";
+      await updateOrder(order.id, {
+        returnInspection: {
+          cleanFabric: Boolean(cleanFabric),
+          trimsIntact: Boolean(trimsIntact),
+          accessoriesComplete: Boolean(accessoriesComplete),
+          inspectorNotes: notes || "",
+          penalty: penaltyNum,
+          inspectedAt: new Date().toISOString(),
+        },
+        depositPenalty: penaltyNum,
+        depositStatus: nextDepStatus,
+        bookingStatus: "completed",
+        paymentStatus: penaltyNum > 0 ? "partially_refunded" : "refunded",
+      });
+      notify(`Inspeksi barang ${order.id} selesai. Status deposit diubah ke "${nextDepStatus === 'penalized' ? 'Dipotong Denda' : 'Deposit Dikembalikan'}".`);
+      setInspectionModal(null);
+    } catch (err) {
+      notify(err.message || "Gagal menyimpan hasil inspeksi.");
+    } finally {
+      setSavingId(null);
+    }
   };
 
   const handleStatusChange = async (order, nextStatus) => {
@@ -472,10 +530,41 @@ export default function AdminOrders() {
                           {hasDeposit ? (
                             <strong>Deposit Uang ({rupiah(o.totals?.deposit || 0)})</strong>
                           ) : (
-                            <strong>KTP Asli (Fisik saat ambil di butik)</strong>
+                            <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 6 }}>
+                              <strong>KTP Asli (Fisik saat ambil di butik)</strong>
+                              {o.ktpUrl ? (
+                                <button
+                                  type="button"
+                                  className="btn btn-outline btn-sm"
+                                  onClick={() =>
+                                    openProofModal({
+                                      title: "Foto KTP Jaminan (Watermark)",
+                                      orderId: o.id,
+                                      url: o.ktpUrl,
+                                      name: `KTP-${o.id}`,
+                                    })
+                                  }
+                                >
+                                  <span className="material-symbols-rounded" style={{ fontSize: 16 }}>
+                                    badge
+                                  </span>
+                                  <span>Lihat Foto KTP</span>
+                                </button>
+                              ) : (
+                                <small className="muted-dark">Foto KTP belum diunggah</small>
+                              )}
+                            </div>
                           )}
                         </dd>
                       </div>
+                      {o.secretPin && (
+                        <div>
+                          <dt>PIN Lacak</dt>
+                          <dd className="mono">
+                            <strong>{o.secretPin}</strong>
+                          </dd>
+                        </div>
+                      )}
                       {hasDeposit && o.refund && (
                         <div>
                           <dt>Rek. Refund</dt>
@@ -1063,26 +1152,87 @@ export default function AdminOrders() {
                       </div>
                     )}
 
-                    {/* Kontrol Ubah Status Pesanan */}
+                    {/* Kontrol Ubah Status Pesanan (Dual Status Blueprint) */}
                     <div className="aoc-control">
-                      <label htmlFor={`st-${o.id}`} className="icon-inline">
+                      <label htmlFor={`bst-${o.id}`} className="icon-inline">
                         <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
-                          check_circle
+                          inventory_2
                         </span>
-                        <span>Ubah Status Pesanan (Real-time)</span>
+                        <span>Status Operasional (Barang)</span>
                       </label>
                       <select
-                        id={`st-${o.id}`}
-                        value={o.status}
+                        id={`bst-${o.id}`}
+                        value={o.bookingStatus || o.status}
                         disabled={isSaving}
-                        onChange={(e) => handleStatusChange(o, e.target.value)}
+                        onChange={(e) => handleBookingStatusChange(o, e.target.value)}
                       >
-                        {ORDER_STATUSES.map((s) => (
+                        {BOOKING_STATUSES.map((s) => (
                           <option key={s.key} value={s.key}>
                             {s.label}
                           </option>
                         ))}
                       </select>
+                    </div>
+
+                    <div className="aoc-control" style={{ marginTop: 10 }}>
+                      <label htmlFor={`pst-${o.id}`} className="icon-inline">
+                        <span className="material-symbols-rounded" style={{ fontSize: 17 }}>
+                          payments
+                        </span>
+                        <span>Status Pembayaran (Kas)</span>
+                      </label>
+                      <select
+                        id={`pst-${o.id}`}
+                        value={o.paymentStatus || (o.status === "paid" ? "paid" : "unpaid")}
+                        disabled={isSaving}
+                        onChange={(e) => handlePaymentStatusChange(o, e.target.value)}
+                      >
+                        {PAYMENT_STATUSES.map((p) => (
+                          <option key={p.key} value={p.key}>
+                            {p.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {/* Tombol Inspeksi QC Pengembalian Barang */}
+                    {["returned", "return_process", "completed"].includes(o.bookingStatus || o.status) && (
+                      <div style={{ marginTop: 10 }}>
+                        <button
+                          type="button"
+                          className="btn btn-outline btn-sm"
+                          style={{ width: "100%", borderColor: "var(--gold)", color: "var(--maroon-dark)", justifyContent: "center" }}
+                          onClick={() =>
+                            setInspectionModal({
+                              order: o,
+                              cleanFabric: o.returnInspection?.cleanFabric ?? true,
+                              trimsIntact: o.returnInspection?.trimsIntact ?? true,
+                              accessoriesComplete: o.returnInspection?.accessoriesComplete ?? true,
+                              penalty: o.depositPenalty || 0,
+                              notes: o.returnInspection?.inspectorNotes || "",
+                            })
+                          }
+                        >
+                          <span className="material-symbols-rounded">verified_user</span>
+                          <span>{o.returnInspection ? "Lihat / Edit Hasil QC & Denda" : "Form Inspeksi QC Barang"}</span>
+                        </button>
+                      </div>
+                    )}
+
+                    {/* Tautan WhatsApp Lacak Token Pesanan */}
+                    <div style={{ marginTop: 8 }}>
+                      <a
+                        href={`https://wa.me/${(o.customer?.wa || "").replace(/^0/, "62").replace(/\D/g, "")}?text=${encodeURIComponent(
+                          `Halo Kak ${o.customer?.name || ""}, terima kasih telah memesan di AYDATTIRE. Berikut link resmi untuk memantau status sewa Anda: ${window.location.origin}/track/${o.trackingToken || o.id}`
+                        )}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="btn btn-ghost btn-xs"
+                        style={{ width: "100%", justifyContent: "center", border: "1px dashed var(--line)", background: "#fdf8f6" }}
+                      >
+                        <span className="material-symbols-rounded" style={{ fontSize: 15, color: "var(--green)" }}>send</span>
+                        <span>Kirim Link Lacak via WhatsApp</span>
+                      </a>
                     </div>
 
                     {/* Kontrol Status Pengembalian Deposit (Sinkron dengan Orders.jsx pengguna) */}
@@ -1246,6 +1396,103 @@ export default function AdminOrders() {
                 onClick={closeProofModal}
               >
                 Tutup
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Checklist Inspeksi Barang & Potongan Deposit */}
+      {inspectionModal && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" onClick={() => setInspectionModal(null)}>
+          <div className="modal" style={{ maxWidth: 520 }} onClick={(e) => e.stopPropagation()}>
+            <div className="panel-head">
+              <div>
+                <h3>Inspeksi Pengembalian Busana (QC)</h3>
+                <small className="mono">{inspectionModal.order.id} — {inspectionModal.order.customer?.name}</small>
+              </div>
+              <button type="button" className="icon-btn" onClick={() => setInspectionModal(null)}>
+                <span className="material-symbols-rounded">close</span>
+              </button>
+            </div>
+
+            <div style={{ padding: "16px 0", display: "grid", gap: "14px" }}>
+              <p className="muted-dark" style={{ fontSize: "0.88rem" }}>
+                Periksa kondisi fisik busana (kebaya, beskap, jarik, payet, kancing) sebelum menyetujui pengembalian uang jaminan (deposit).
+              </p>
+
+              <label style={{ display: "flex", gap: "10px", alignItems: "center", cursor: "pointer" }}>
+                <input
+                  type="checkbox"
+                  checked={inspectionModal.cleanFabric}
+                  onChange={(e) => setInspectionModal(prev => ({ ...prev, cleanFabric: e.target.checked }))}
+                />
+                <div>
+                  <strong>Kain &amp; Furing Bersih</strong>
+                  <small style={{ display: "block", color: "var(--muted)" }}>Tidak ada noda membandel, minyak, lilin, atau robekan</small>
+                </div>
+              </label>
+
+              <label style={{ display: "flex", gap: "10px", alignItems: "center", cursor: "pointer" }}>
+                <input
+                  type="checkbox"
+                  checked={inspectionModal.trimsIntact}
+                  onChange={(e) => setInspectionModal(prev => ({ ...prev, trimsIntact: e.target.checked }))}
+                />
+                <div>
+                  <strong>Payet &amp; Kancing Utuh</strong>
+                  <small style={{ display: "block", color: "var(--muted)" }}>Semua kancing lengkap, payet dan bordir tidak rontok</small>
+                </div>
+              </label>
+
+              <label style={{ display: "flex", gap: "10px", alignItems: "center", cursor: "pointer" }}>
+                <input
+                  type="checkbox"
+                  checked={inspectionModal.accessoriesComplete}
+                  onChange={(e) => setInspectionModal(prev => ({ ...prev, accessoriesComplete: e.target.checked }))}
+                />
+                <div>
+                  <strong>Aksesori Lengkap</strong>
+                  <small style={{ display: "block", color: "var(--muted)" }}>Bros, manset, veil, blangkon, jarik lengkap tidak tertinggal</small>
+                </div>
+              </label>
+
+              <div style={{ marginTop: 6 }}>
+                <label style={{ fontSize: "0.85rem", fontWeight: 600, display: "block", marginBottom: 4 }}>
+                  Potongan Denda Kerusakan / Keterlambatan (Rp)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  step="5000"
+                  value={inspectionModal.penalty}
+                  onChange={(e) => setInspectionModal(prev => ({ ...prev, penalty: e.target.value }))}
+                  placeholder="0 jika kondisi aman"
+                  style={{ width: "100%", padding: "8px 12px", borderRadius: 6, border: "1px solid var(--line)" }}
+                />
+                <small style={{ color: "var(--muted)" }}>
+                  Deposit klien: {rupiah(inspectionModal.order.totals?.deposit || 0)}. Sisa dikembalikan: {rupiah(Math.max(0, (inspectionModal.order.totals?.deposit || 0) - Number(inspectionModal.penalty || 0)))}
+                </small>
+              </div>
+
+              <div>
+                <label style={{ fontSize: "0.85rem", fontWeight: 600, display: "block", marginBottom: 4 }}>
+                  Catatan Pemeriksa (Admin / Staf)
+                </label>
+                <textarea
+                  rows="2"
+                  value={inspectionModal.notes}
+                  onChange={(e) => setInspectionModal(prev => ({ ...prev, notes: e.target.value }))}
+                  placeholder="Contoh: Kondisi kain prima, sedikit noda bedak bisa bersih via dry clean..."
+                  style={{ width: "100%", padding: "8px 12px", borderRadius: 6, border: "1px solid var(--line)", fontSize: "0.88rem" }}
+                />
+              </div>
+            </div>
+
+            <div className="modal-actions" style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+              <button type="button" className="btn btn-outline btn-sm" onClick={() => setInspectionModal(null)}>Batal</button>
+              <button type="button" className="btn btn-primary btn-sm" onClick={handleSaveInspection} disabled={savingId === inspectionModal.order.id}>
+                {savingId === inspectionModal.order.id ? "Menyimpan…" : "Simpan Hasil QC & Selesaikan"}
               </button>
             </div>
           </div>

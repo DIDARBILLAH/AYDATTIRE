@@ -1,8 +1,8 @@
-import { useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { useEffect, useMemo, useState } from "react";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useStore } from "../context/StoreContext";
 import { BANKS, RENTAL_TYPES } from "../data/products";
-import { fmtDate, fromISO, rupiah, todayISO } from "../utils/format";
+import { fmtDate, fromISO, rupiah, todayISO, BOOKING_STATUSES, PAYMENT_STATUSES } from "../utils/format";
 import { CopyBtn, FakeQR, PAYMENT_METHODS, VA_PREFIX } from "./Payment";
 
 const STATUS = {
@@ -30,6 +30,8 @@ export default function Orders() {
     state,
     myOrderIds,
     claimMyOrderId,
+    findOrderByTrackingToken,
+    findOrderByCodeAndVerify,
     updateOrder,
     uploadFile,
     uploadBalanceProof,
@@ -40,6 +42,11 @@ export default function Orders() {
     refreshOrders,
     isSupabaseConfigured,
   } = useStore();
+
+  const { token: urlToken } = useParams();
+  const [searchParams] = useSearchParams();
+  const queryToken = searchParams.get("token") || searchParams.get("trk") || searchParams.get("id");
+  const targetToken = urlToken || queryToken;
 
   const [expandedId, setExpandedId] = useState(null);
   const [resiForm, setResiForm] = useState({}); // { [orderId]: { courier, number, file } }
@@ -55,6 +62,29 @@ export default function Orders() {
   const [trackErr, setTrackErr] = useState("");
   const [trackSuccess, setTrackSuccess] = useState("");
   const [searchingOrder, setSearchingOrder] = useState(false);
+
+  // Otomatis lacak pesanan jika dibuka lewat /track/:token (Blueprint Bab 7.3)
+  useEffect(() => {
+    if (!targetToken) return;
+    let isCancelled = false;
+    const lookup = async () => {
+      setSearchingOrder(true);
+      try {
+        const found = await findOrderByTrackingToken(targetToken);
+        if (!isCancelled && found) {
+          claimMyOrderId(found.id);
+          setExpandedId(found.id);
+          setTrackSuccess(`Pesanan ${found.id} berhasil dimuat via link pelacakan resmi.`);
+        }
+      } catch {
+        // abaikan
+      } finally {
+        if (!isCancelled) setSearchingOrder(false);
+      }
+    };
+    lookup();
+    return () => { isCancelled = true; };
+  }, [targetToken, findOrderByTrackingToken, claimMyOrderId]);
 
   // State opsi pelunasan per order (sama dengan opsi pembayaran: QRIS, VA, Transfer)
   const [balanceMethod, setBalanceMethod] = useState({}); // { [orderId]: "qris" | "va" | "transfer" }
@@ -80,39 +110,49 @@ export default function Orders() {
     return list;
   }, [state.orders, rawMyOrderIds]);
 
-  // Handler Lacak Pesanan Manual dengan Kode Pesanan & WhatsApp
+  // Handler Lacak Pesanan Manual dengan Kode Pesanan + Kode Rahasia (PIN 6 Digit) atau Nomor WhatsApp
   const handleTrackOrder = async (e) => {
     e.preventDefault();
     setTrackErr("");
     setTrackSuccess("");
 
     const cleanCode = String(trackCode || "").trim().toUpperCase();
-    const cleanPhone = String(trackPhone || "").replace(/[^0-9]/g, "");
+    const cleanVerify = String(trackPhone || "").replace(/[^0-9]/g, "");
 
     if (!cleanCode) {
       setTrackErr("Silakan masukkan Kode Pesanan Anda.");
       return;
     }
-    if (!cleanPhone || cleanPhone.length < 8) {
-      setTrackErr("Silakan masukkan Nomor WhatsApp pemesanan yang valid.");
+    if (!cleanVerify || cleanVerify.length < 6) {
+      setTrackErr("Silakan masukkan Kode Rahasia (PIN 6 digit) atau Nomor WhatsApp pemesanan yang valid.");
       return;
     }
 
     setSearchingOrder(true);
     try {
-      if (typeof refreshOrders === "function") {
-        await refreshOrders();
+      let matched = null;
+      if (typeof findOrderByCodeAndVerify === "function") {
+        matched = await findOrderByCodeAndVerify(cleanCode, cleanVerify);
       }
 
-      const matched = state.orders.find((o) => {
-        const orderIdMatch = String(o.id || "").trim().toUpperCase() === cleanCode;
-        const phoneRaw = String(o.customer?.wa || o.customer?.phone || "").replace(/[^0-9]/g, "");
-        const phoneMatch = phoneRaw.endsWith(cleanPhone.slice(-8)) || cleanPhone.endsWith(phoneRaw.slice(-8));
-        return orderIdMatch && phoneMatch;
-      });
+      if (!matched) {
+        if (typeof refreshOrders === "function") {
+          await refreshOrders();
+        }
+        matched = state.orders.find((o) => {
+          const orderIdMatch = String(o.id || "").trim().toUpperCase() === cleanCode;
+          const pinMatch = Boolean(o.secretPin && String(o.secretPin).trim() === cleanVerify);
+          const phoneRaw = String(o.customer?.wa || o.customer?.phone || "").replace(/[^0-9]/g, "");
+          const phoneMatch =
+            cleanVerify.length >= 8 &&
+            phoneRaw.length >= 8 &&
+            (phoneRaw.endsWith(cleanVerify.slice(-8)) || cleanVerify.endsWith(phoneRaw.slice(-8)));
+          return orderIdMatch && (pinMatch || phoneMatch);
+        });
+      }
 
       if (!matched) {
-        setTrackErr("Pesanan tidak ditemukan. Pastikan Kode Pesanan dan Nomor WhatsApp sudah sesuai.");
+        setTrackErr("Pesanan tidak ditemukan. Pastikan Kode Pesanan dan PIN Rahasia (atau Nomor WhatsApp) sudah sesuai.");
         return;
       }
 
@@ -325,7 +365,7 @@ export default function Orders() {
           <div className="track-order-head">
             <div>
               <h3>Lacak Pesanan</h3>
-              <p>Membuka dari perangkat lain atau riwayat belum muncul? Masukkan kode pesanan & nomor WhatsApp untuk menampilkan pesanan Anda.</p>
+              <p>Membuka dari perangkat lain atau riwayat belum muncul? Masukkan <strong>Kode Pesanan</strong> dan <strong>PIN Rahasia (6 Digit)</strong> atau <strong>Nomor WhatsApp</strong> untuk menampilkan pesanan Anda.</p>
             </div>
           </div>
           <form onSubmit={handleTrackOrder} className="track-order-form" noValidate>
@@ -346,18 +386,19 @@ export default function Orders() {
                 />
               </div>
               <div className="track-field">
-                <label htmlFor="track-phone">Nomor WhatsApp Pemesanan</label>
+                <label htmlFor="track-phone">PIN Rahasia (6 Digit) / No. WhatsApp</label>
                 <input
                   id="track-phone"
-                  type="tel"
-                  placeholder="Contoh: 081234567890"
+                  type="text"
+                  inputMode="numeric"
+                  placeholder="Contoh: 482910 atau 081234567890"
                   value={trackPhone}
                   onChange={(e) => {
                     setTrackPhone(e.target.value);
                     setTrackErr("");
                     setTrackSuccess("");
                   }}
-                  className="track-input"
+                  className="track-input mono"
                 />
               </div>
               <div className="track-action">
@@ -429,7 +470,12 @@ export default function Orders() {
                     <div className="oc-body">
                       <div className="oc-top">
                         <span className="mono order-no">{o.id}</span>
-                        <span className={`status-badge ${st.cls}`}>{st.label}</span>
+                        <span className={`status-badge ${st.cls}`}>
+                          {BOOKING_STATUSES.find((b) => b.key === o.bookingStatus)?.label || st.label}
+                        </span>
+                        <span className="mini-pill info">
+                          {PAYMENT_STATUSES.find((p) => p.key === o.paymentStatus)?.label || (isPaid ? "Lunas" : "Belum Lunas")}
+                        </span>
                         <span className={`badge ${isLuar ? "badge-gold" : ""}`}>{t.label}</span>
                         {isDpOrder && isPaid && (
                           o.balanceVerified ? (
@@ -443,6 +489,27 @@ export default function Orders() {
                           )
                         )}
                       </div>
+                      {(o.trackingToken || o.secretPin) && (
+                        <div style={{ margin: "6px 0", fontSize: "0.82rem", color: "#666", display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                          {o.secretPin && (
+                            <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                              <span>PIN Rahasia:</span>
+                              <code style={{ background: "#fef3c7", color: "#92400e", padding: "2px 8px", borderRadius: "4px", fontSize: "0.8rem", fontWeight: 700, border: "1px solid #fde68a" }}>
+                                {o.secretPin}
+                              </code>
+                            </span>
+                          )}
+                          {o.trackingToken && (
+                            <>
+                              <span>Tautan Lacak Resmi:</span>
+                              <code style={{ background: "#f3f4f6", padding: "2px 8px", borderRadius: "4px", fontSize: "0.78rem", border: "1px solid #e5e7eb" }}>
+                                {window.location.origin}/track/{o.trackingToken}
+                              </code>
+                              <CopyBtn text={`${window.location.origin}/track/${o.trackingToken}`} />
+                            </>
+                          )}
+                        </div>
+                      )}
                       <h4>{(o.items || []).map((i) => `${i.name} (${i.size})`).join(", ")}</h4>
                       {(o.items || []).some((i) => i.customSize?.isCustom) && (
                         <ul className="oc-custom-list">
