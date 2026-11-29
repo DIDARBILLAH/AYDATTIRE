@@ -61,7 +61,8 @@ export default function Checkout() {
   const selectedZone = isLuar
     ? safeZones.find((z) => z.id === f.shippingZone) || safeZones[0]
     : null;
-  const totals = calcTotals({ items: cartItems, type: sched.type, security, payment: f.payment });
+  const shippingFee = isLuar ? Number(selectedZone?.price || 0) : 0;
+  const totals = calcTotals({ items: cartItems, type: sched.type, security, payment: f.payment, shippingFee });
   const dateOk = checkEventDate(cartItems.map((i) => i.product.id), sched.type, sched.eventDate, bookedDatesByProduct, extraDays).ok;
   const t = RENTAL_TYPES[sched.type];
 
@@ -194,8 +195,24 @@ export default function Checkout() {
               <>
                 <div className="refund-box" style={{ marginTop: 14, marginBottom: 14 }}>
                   <h4 style={{ marginBottom: 6 }}>Luar Kota — Delivery Ekspedisi (5 Hari)</h4>
-                  <p className="hint" style={{ margin: 0, lineHeight: 1.6 }}>
-                    Biaya ongkos kirim ekspedisi ke alamat Anda akan <strong>dipotong langsung dari uang deposit Rp250.000</strong> sesuai resi pengiriman, dan sisa deposit akan dikembalikan ke rekening Anda setelah busana diterima butik.
+                  <div className={`fit-row ${errors.shippingZone ? "has-err" : ""}`} style={{ marginBottom: 8 }}>
+                    <label htmlFor="shippingZone">Zona Tujuan Pengiriman</label>
+                    <select
+                      id="shippingZone"
+                      name="shippingZone"
+                      value={f.shippingZone}
+                      onChange={set("shippingZone")}
+                    >
+                      {safeZones.map((z) => (
+                        <option key={z.id} value={z.id}>
+                          {z.label} — {rupiah(z.price)}
+                        </option>
+                      ))}
+                    </select>
+                    {err("shippingZone")}
+                  </div>
+                  <p className="hint" style={{ margin: 0, lineHeight: 1.5 }}>
+                    Ongkir di atas adalah biaya pengiriman ke alamat Anda. Ongkir pengembalian busana ke butik ditanggung penyewa.
                   </p>
                 </div>
 
@@ -386,31 +403,14 @@ export default function Checkout() {
             <dl className="sum-rows">
               <div><dt>Biaya sewa</dt><dd>{rupiah(totals.rental)}</dd></div>
               <div>
-                <dt>{isLuar ? "Ongkos Kirim" : "Pengiriman (Pickup di Butik)"}</dt>
-                <dd>{isLuar ? "Dipotong dari Deposit" : "Rp0 (Gratis)"}</dd>
+                <dt>{isLuar ? `Ongkir (${selectedZone?.label || "Ekspedisi"})` : "Pengiriman (Pickup di Butik)"}</dt>
+                <dd>{isLuar ? rupiah(totals.shipping) : "Rp0 (Gratis)"}</dd>
               </div>
               {security === "deposit" && <div><dt>Deposit (dikembalikan)</dt><dd>{rupiah(totals.deposit)}</dd></div>}
               <div className="sum-total"><dt>Total</dt><dd>{rupiah(totals.grandTotal)}</dd></div>
               <div className="sum-now"><dt>Bayar sekarang</dt><dd>{rupiah(totals.payNow)}</dd></div>
               {totals.payLater > 0 && <div className="sum-later"><dt>Sisa {isLuar ? "sebelum dikirim" : "saat ambil"}</dt><dd>{rupiah(totals.payLater)}</dd></div>}
             </dl>
-            {isLuar && (
-              <div
-                style={{
-                  marginTop: 10,
-                  marginBottom: 12,
-                  padding: "10px 12px",
-                  borderRadius: 8,
-                  background: "var(--cream, #faf7f2)",
-                  border: "1px dashed var(--gold, #b89650)",
-                  fontSize: "0.82rem",
-                  lineHeight: 1.55,
-                  color: "var(--ink)",
-                }}
-              >
-                Biaya ongkos kirim ekspedisi ke alamat Anda akan dipotong langsung dari uang deposit Rp250.000 sesuai resi pengiriman, dan sisa deposit akan dikembalikan ke rekening Anda setelah busana diterima butik.
-              </div>
-            )}
             {!dateOk && <p className="hint warn">Tanggal acara sudah tidak tersedia. <Link to="/keranjang">Ubah di keranjang</Link>.</p>}
             {submitErr && <p className="form-error" role="alert">{submitErr}</p>}
             <button type="submit" className="btn btn-primary btn-block" disabled={!dateOk || submitting}>

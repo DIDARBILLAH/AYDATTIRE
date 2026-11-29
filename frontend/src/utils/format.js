@@ -89,10 +89,14 @@ export function itemRentalPrice(product, type) {
   return Math.round((product.price * t.multiplier) / 1000) * 1000;
 }
 
-export function calcTotals({ items, type, security, payment }) {
+export function calcTotals({ items, type, security, payment, shippingFee = null }) {
   const rental = items.reduce((s, it) => s + itemRentalPrice(it.product, type), 0);
-  // Dalam Kota: Pickup di Butik (Rp0). Luar Kota: Ongkir ekspedisi dipotong dari uang deposit (tidak ditagih di awal).
-  const shipping = 0;
+  const shipping =
+    type === "dalam_kota"
+      ? 0
+      : shippingFee !== null && shippingFee !== undefined
+      ? Math.max(0, Number(shippingFee) || 0)
+      : RENTAL_TYPES[type]?.shipping || 0;
   const deposit = security === "deposit" ? items.reduce((s, it) => s + it.product.deposit, 0) : 0;
   const subtotal = rental + shipping;
   const payNow = payment === "dp" ? Math.round(subtotal * DP_RATE) : subtotal + deposit;
