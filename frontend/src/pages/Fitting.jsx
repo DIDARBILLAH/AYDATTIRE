@@ -18,8 +18,8 @@ const FITTING_STATUS_MAP = {
 export default function Fitting() {
   const [params] = useSearchParams();
   const pre = Number(params.get("item"));
-  const initialTab = params.get("tab") === "status" ? "status" : "book";
   const initialCode = (params.get("code") || "").toUpperCase();
+  const initialTab = params.get("tab") === "status" || Boolean(initialCode) ? "status" : "book";
 
   const { products, fittings, createFitting, findFittingByCode } = useStore();
   const catalog = Array.isArray(products) && products.length ? products : PRODUCTS;

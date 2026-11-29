@@ -77,7 +77,8 @@ export default function Orders() {
   const [savingId, setSavingId] = useState(null);
 
   // Form Lacak Pesanan Manual
-  const [trackCode, setTrackCode] = useState("");
+  const initialOrderCode = (searchParams.get("code") || "").trim().toUpperCase();
+  const [trackCode, setTrackCode] = useState(initialOrderCode);
   const [trackPhone, setTrackPhone] = useState("");
   const [trackErr, setTrackErr] = useState("");
   const [trackSuccess, setTrackSuccess] = useState("");
