@@ -452,16 +452,20 @@ export function StoreProvider({ children }) {
       });
 
       if (supabase) {
-        supabase
-          .from("audit_logs")
-          .insert({
+        try {
+          const { error } = await supabase.from("audit_logs").insert({
             user_email: entry.user_email,
             action: entry.action,
             entity_type: entry.entity_type,
             entity_id: entry.entity_id,
             details: entry.details,
-          })
-          .catch(() => {});
+          });
+          if (error) {
+            console.warn("[StoreContext] audit_logs insert warning:", error.message);
+          }
+        } catch {
+          // abaikan error non-fatal pada audit_logs
+        }
       }
       return entry;
     },
@@ -1169,25 +1173,35 @@ export function StoreProvider({ children }) {
           const { error: itemsErr } = await supabase.from("order_items").insert(itemsPayload);
           if (itemsErr) throw new Error(`Gagal menyimpan detail item pesanan: ${itemsErr.message}`);
 
-          // Catat invoice & status history awal
-          supabase.from("invoices").insert({
-            order_id: full.id,
-            invoice_number: `INV/${new Date().getFullYear()}/${full.id}`,
-            subtotal: Number(full.totals?.subtotal || full.totals?.rental || 0),
-            deposit_amount: Number(full.totals?.deposit || 0),
-            shipping_fee: Number(full.totals?.shipping || 0),
-            total_amount: Number(full.totals?.grandTotal || 0),
-            amount_paid: 0,
-            balance_due: Number(full.totals?.grandTotal || 0),
-            status: "unpaid",
-          }).catch(() => {});
+          // Catat invoice & status history awal secara aman (async/await + try/catch)
+          try {
+            const { error: invErr } = await supabase.from("invoices").insert({
+              order_id: full.id,
+              invoice_number: `INV/${new Date().getFullYear()}/${full.id}`,
+              subtotal: Number(full.totals?.subtotal || full.totals?.rental || 0),
+              deposit_amount: Number(full.totals?.deposit || 0),
+              shipping_fee: Number(full.totals?.shipping || 0),
+              total_amount: Number(full.totals?.grandTotal || 0),
+              amount_paid: 0,
+              balance_due: Number(full.totals?.grandTotal || 0),
+              status: "unpaid",
+            });
+            if (invErr) console.warn("[StoreContext] invoices insert warning:", invErr.message);
+          } catch {
+            // abaikan jika tabel invoices belum tersedia
+          }
 
-          supabase.from("booking_status_histories").insert({
-            order_id: full.id,
-            booking_status: bookingStatus,
-            payment_status: paymentStatus,
-            note: "Pesanan dibuat (Guest Checkout)",
-          }).catch(() => {});
+          try {
+            const { error: histErr } = await supabase.from("booking_status_histories").insert({
+              order_id: full.id,
+              booking_status: bookingStatus,
+              payment_status: paymentStatus,
+              note: "Pesanan dibuat (Guest Checkout)",
+            });
+            if (histErr) console.warn("[StoreContext] booking_status_histories insert warning:", histErr.message);
+          } catch {
+            // abaikan jika tabel booking_status_histories belum tersedia
+          }
         }
 
         dispatch({ type: "order/create", order: full });
@@ -1279,13 +1293,18 @@ export function StoreProvider({ children }) {
           }
 
           if (consolidatedPatch.bookingStatus || consolidatedPatch.paymentStatus) {
-            supabase.from("booking_status_histories").insert({
-              order_id: id,
-              booking_status: consolidatedPatch.bookingStatus || existing?.bookingStatus || "pending_payment",
-              payment_status: consolidatedPatch.paymentStatus || existing?.paymentStatus || "unpaid",
-              note: patch.note || "Pembaruan status",
-              changed_by: adminUser?.email || "Admin",
-            }).catch(() => {});
+            try {
+              const { error: histErr } = await supabase.from("booking_status_histories").insert({
+                order_id: id,
+                booking_status: consolidatedPatch.bookingStatus || existing?.bookingStatus || "pending_payment",
+                payment_status: consolidatedPatch.paymentStatus || existing?.paymentStatus || "unpaid",
+                note: patch.note || "Pembaruan status",
+                changed_by: adminUser?.email || "Admin",
+              });
+              if (histErr) console.warn("[StoreContext] booking_status_histories warning:", histErr.message);
+            } catch {
+              // abaikan error non-fatal
+            }
           }
         }
         dispatch({ type: "order/update", id, patch: consolidatedPatch });
@@ -1904,7 +1923,12 @@ export function StoreProvider({ children }) {
           (f) => String(f.id) === String(fittingCodeOrId) || String(f.code) === String(fittingCodeOrId)
         );
         if (supabase && target) {
-          await supabase.from("fittings").delete().eq("code", target.code).catch(() => {});
+          try {
+            const { error } = await supabase.from("fittings").delete().eq("code", target.code);
+            if (error) console.warn("[StoreContext] deleteFitting warning:", error.message);
+          } catch {
+            // abaikan
+          }
         }
         setFittings((prev) => {
           const next = prev.filter(
@@ -2032,7 +2056,12 @@ export function StoreProvider({ children }) {
 
       deleteExpense: async (expId) => {
         if (supabase) {
-          await supabase.from("expenses").delete().eq("id", expId).catch(() => {});
+          try {
+            const { error } = await supabase.from("expenses").delete().eq("id", expId);
+            if (error) console.warn("[StoreContext] deleteExpense warning:", error.message);
+          } catch {
+            // abaikan
+          }
         }
         setExpenses((prev) => {
           const next = prev.filter((e) => e.id !== expId);
