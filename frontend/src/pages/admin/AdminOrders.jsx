@@ -850,7 +850,7 @@ export default function AdminOrders() {
                               </strong>{" "}
                               (dipotong dari deposit)
                             </div>
-                            {o.outboundShipment?.number && (
+                            {o.outboundShipment?.number && o.customer?.email && (
                               <div style={{ marginTop: 8 }}>
                                 <button
                                   type="button"
@@ -865,7 +865,7 @@ export default function AdminOrders() {
                                   <span>
                                     {sendingEmailKey === `${o.id}-shipment`
                                       ? "Mengirim Resi ke Email…"
-                                      : "Kirim Resi ke Email Pelanggan"}
+                                      : "Kirim Resi ke Email"}
                                   </span>
                                 </button>
                               </div>
@@ -1407,13 +1407,13 @@ export default function AdminOrders() {
                           ))}
                         </select>
 
-                        {/* Input Opsional Potongan Denda Keterlambatan/Kerusakan */}
+                        {/* Input Opsional Potongan Denda Kerusakan/Terlambat */}
                         <div style={{ marginTop: 10 }}>
                           <label
                             htmlFor={`pen-${o.id}`}
                             style={{ display: "block", fontSize: "0.78rem", fontWeight: 600, marginBottom: 4 }}
                           >
-                            Potongan Denda Keterlambatan/Kerusakan (Rp) <small className="muted-dark">(opsional)</small>
+                            Potongan Denda Kerusakan/Terlambat (Rp) <small className="muted-dark">(opsional)</small>
                           </label>
                           <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
                             <input
@@ -1447,29 +1447,39 @@ export default function AdminOrders() {
                               Simpan
                             </button>
                           </div>
+                          {(() => {
+                            const depInit = Number(o.totals?.deposit || 0);
+                            const shipDed = Math.max(0, Number(o.shippingDeduction ?? o.outboundShipment?.shippingCost ?? 0));
+                            const curPen = Math.max(0, Number(penaltyDraft[o.id] ?? o.depositPenalty ?? 0));
+                            const netRef = Math.max(0, depInit - shipDed - curPen);
+                            return (
+                              <small style={{ display: "block", marginTop: 5, color: "var(--muted)" }}>
+                                Sisa Refund ke Pelanggan:{" "}
+                                <strong style={{ color: "var(--green)" }}>{rupiah(netRef)}</strong>
+                              </small>
+                            );
+                          })()}
                         </div>
 
-                        {/* Tombol Kirim Info Refund ke Email (muncul jika status selesai/dikembalikan) */}
-                        {(o.depositStatus === "refunded" || o.depositStatus === "penalized") && (
-                          <div style={{ marginTop: 10 }}>
-                            <button
-                              type="button"
-                              className="btn btn-primary btn-xs"
-                              style={{ width: "100%", justifyContent: "center" }}
-                              disabled={sendingEmailKey === `${o.id}-refund`}
-                              onClick={() => handleSendUpdateEmail(o, "refund")}
-                            >
-                              <span className="material-symbols-rounded" style={{ fontSize: 15 }}>
-                                mail
-                              </span>
-                              <span>
-                                {sendingEmailKey === `${o.id}-refund`
-                                  ? "Mengirim Info Refund…"
-                                  : "Kirim Info Refund ke Email"}
-                              </span>
-                            </button>
-                          </div>
-                        )}
+                        {/* Tombol Kirim Info Refund ke Email */}
+                        <div style={{ marginTop: 10 }}>
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-xs"
+                            style={{ width: "100%", justifyContent: "center" }}
+                            disabled={sendingEmailKey === `${o.id}-refund`}
+                            onClick={() => handleSendUpdateEmail(o, "refund")}
+                          >
+                            <span className="material-symbols-rounded" style={{ fontSize: 15 }}>
+                              mail
+                            </span>
+                            <span>
+                              {sendingEmailKey === `${o.id}-refund`
+                                ? "Mengirim Info Refund…"
+                                : "Kirim Info Refund ke Email"}
+                            </span>
+                          </button>
+                        </div>
                       </div>
                     )}
                   </div>

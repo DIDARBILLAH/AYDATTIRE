@@ -2113,10 +2113,17 @@
   display: grid;
   gap: 6px;
   font-size: .85rem;
+  min-width: 0;
 }
 .aoc-pay-box > div {
   display: flex;
   justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.aoc-pay-box strong {
+  overflow-wrap: anywhere;
 }
 .aoc-no-proof {
   font-size: .78rem;

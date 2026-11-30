@@ -219,7 +219,9 @@ export async function sendOrderUpdateEmail(order, updateType = "shipment") {
 
   const orderCode = String(order.id || "").trim();
   const secretPin = order.secretPin || order.secret_pin || "-";
-  const eventDateLabel = order.eventDate || order.event_date ? fmtDateLong(order.eventDate || order.event_date) : "-";
+  const rawEventDate =
+    order.eventDate || order.event_date || order.schedule?.eventDate || "";
+  const eventDateLabel = rawEventDate ? fmtDateLong(rawEventDate) : "-";
   const trackUrl = `${origin}/pesanan`;
 
   const outbound = order.outboundShipment || order.outbound_shipment || {};
@@ -255,16 +257,16 @@ export async function sendOrderUpdateEmail(order, updateType = "shipment") {
 
     itemsSummary = "Pengembalian (Refund) Deposit Sewa Busana";
     serviceType = "Refund Deposit Selesai";
-    totalAmount = `Deposit Awal: Rp${fmtRpNum(deposit)} (Potongan Ongkir/Denda: Rp${fmtRpNum(totalDeduction)})`;
+    totalAmount = `Deposit: Rp${fmtRpNum(deposit)} (Potongan Ongkir & Denda: Rp${fmtRpNum(totalDeduction)})`;
     payNow = `Ditransfer Rp${fmtRpNum(netRefund)}${bankLabel ? ` ke ${bankLabel}` : ""}`;
     payLater = "Selesai / Lunas";
     subject = `[AYDATTIRE] Konfirmasi Refund Deposit Pesanan ${orderCode}`;
   } else {
-    itemsSummary = `Update Pengiriman: ${courier} - Resi ${trackingNumber}`;
+    itemsSummary = `Update Resi Pengiriman: ${courier} — ${trackingNumber}`;
     serviceType = "Resi Pengiriman Keluar";
     totalAmount = `Deposit Awal: Rp${fmtRpNum(deposit)} | Potongan Ongkir: Rp${fmtRpNum(shippingCost)}`;
-    payNow = `Sisa Refund Deposit: Rp${fmtRpNum(netRefund)}`;
-    payLater = "Dalam Pengiriman ke Pelanggan";
+    payNow = `Sisa Saldo Deposit: Rp${fmtRpNum(netRefund)}`;
+    payLater = "Dalam Perjalanan ke Pelanggan";
     subject = `[AYDATTIRE] Nomor Resi Pengiriman Pesanan ${orderCode}`;
   }
 
