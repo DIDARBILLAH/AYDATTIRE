@@ -3,6 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import { useStore } from "../../context/StoreContext";
 import { RENTAL_TYPES } from "../../data/products";
 import { fmtDate, fmtDateLong, rupiah, todayISO, BOOKING_STATUSES, PAYMENT_STATUSES } from "../../utils/format";
+import { sendOrderUpdateEmail } from "../../utils/sendEmail";
 import {
   buildOrderReportRows,
   exportToCSV,
@@ -72,6 +73,8 @@ export default function AdminOrders() {
   const [outboundForm, setOutboundForm] = useState({});
   const [outboundEditMode, setOutboundEditMode] = useState({});
   const [savingOutboundId, setSavingOutboundId] = useState(null);
+  const [sendingEmailKey, setSendingEmailKey] = useState(null);
+  const [penaltyDraft, setPenaltyDraft] = useState({});
 
   const openProofModal = (data) => {
     setProofImgError(false);
@@ -226,6 +229,45 @@ export default function AdminOrders() {
       notify(err.message || "Gagal memperbarui status deposit.");
     } finally {
       setSavingId(null);
+    }
+  };
+
+  const handleSaveDepositPenalty = async (order) => {
+    const rawVal = penaltyDraft[order.id] ?? order.depositPenalty ?? 0;
+    const penaltyNum = Math.max(0, Math.round(Number(rawVal) || 0));
+    setSavingId(order.id);
+    try {
+      await updateOrder(order.id, { depositPenalty: penaltyNum });
+      notify(`Potongan denda pesanan ${order.id} disimpan (${rupiah(penaltyNum)}).`);
+    } catch (err) {
+      notify(err.message || "Gagal menyimpan potongan denda.");
+    } finally {
+      setSavingId(null);
+    }
+  };
+
+  const handleSendUpdateEmail = async (order, updateType) => {
+    if (!order?.customer?.email) {
+      notify(`Pelanggan ${order?.customer?.name || order?.id} belum mengisi alamat email.`);
+      return;
+    }
+    const key = `${order.id}-${updateType}`;
+    setSendingEmailKey(key);
+    try {
+      const res = await sendOrderUpdateEmail(order, updateType);
+      if (res?.sent) {
+        notify(
+          updateType === "refund"
+            ? `Konfirmasi refund deposit ${order.id} berhasil dikirim ke ${order.customer.email}.`
+            : `Nomor resi pengiriman ${order.id} berhasil dikirim ke ${order.customer.email}.`
+        );
+      } else {
+        notify(res?.error || res?.reason || "Email tidak dapat dikirim.");
+      }
+    } catch (err) {
+      notify(err.message || "Gagal mengirim email notifikasi.");
+    } finally {
+      setSendingEmailKey(null);
     }
   };
 
@@ -808,6 +850,26 @@ export default function AdminOrders() {
                               </strong>{" "}
                               (dipotong dari deposit)
                             </div>
+                            {o.outboundShipment?.number && (
+                              <div style={{ marginTop: 8 }}>
+                                <button
+                                  type="button"
+                                  className="btn btn-primary btn-xs"
+                                  style={{ width: "100%", justifyContent: "center" }}
+                                  disabled={sendingEmailKey === `${o.id}-shipment`}
+                                  onClick={() => handleSendUpdateEmail(o, "shipment")}
+                                >
+                                  <span className="material-symbols-rounded" style={{ fontSize: 15 }}>
+                                    mail
+                                  </span>
+                                  <span>
+                                    {sendingEmailKey === `${o.id}-shipment`
+                                      ? "Mengirim Resi ke Email…"
+                                      : "Kirim Resi ke Email Pelanggan"}
+                                  </span>
+                                </button>
+                              </div>
+                            )}
                           </div>
                         ) : (
                           <form
@@ -1344,6 +1406,70 @@ export default function AdminOrders() {
                             </option>
                           ))}
                         </select>
+
+                        {/* Input Opsional Potongan Denda Keterlambatan/Kerusakan */}
+                        <div style={{ marginTop: 10 }}>
+                          <label
+                            htmlFor={`pen-${o.id}`}
+                            style={{ display: "block", fontSize: "0.78rem", fontWeight: 600, marginBottom: 4 }}
+                          >
+                            Potongan Denda Keterlambatan/Kerusakan (Rp) <small className="muted-dark">(opsional)</small>
+                          </label>
+                          <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                            <input
+                              id={`pen-${o.id}`}
+                              type="number"
+                              min="0"
+                              step="5000"
+                              placeholder="0"
+                              value={penaltyDraft[o.id] ?? o.depositPenalty ?? 0}
+                              onChange={(e) =>
+                                setPenaltyDraft((prev) => ({
+                                  ...prev,
+                                  [o.id]: e.target.value,
+                                }))
+                              }
+                              style={{
+                                flex: 1,
+                                minWidth: 0,
+                                padding: "6px 8px",
+                                borderRadius: 6,
+                                border: "1px solid var(--line)",
+                                fontSize: "0.84rem",
+                              }}
+                            />
+                            <button
+                              type="button"
+                              className="btn btn-outline btn-xs"
+                              disabled={isSaving}
+                              onClick={() => handleSaveDepositPenalty(o)}
+                            >
+                              Simpan
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Tombol Kirim Info Refund ke Email (muncul jika status selesai/dikembalikan) */}
+                        {(o.depositStatus === "refunded" || o.depositStatus === "penalized") && (
+                          <div style={{ marginTop: 10 }}>
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-xs"
+                              style={{ width: "100%", justifyContent: "center" }}
+                              disabled={sendingEmailKey === `${o.id}-refund`}
+                              onClick={() => handleSendUpdateEmail(o, "refund")}
+                            >
+                              <span className="material-symbols-rounded" style={{ fontSize: 15 }}>
+                                mail
+                              </span>
+                              <span>
+                                {sendingEmailKey === `${o.id}-refund`
+                                  ? "Mengirim Info Refund…"
+                                  : "Kirim Info Refund ke Email"}
+                              </span>
+                            </button>
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>

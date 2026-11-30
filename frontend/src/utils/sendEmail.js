@@ -204,3 +204,86 @@ export async function sendFittingConfirmationEmail(fitting) {
 // Alias nama fungsi agar konsisten dengan konvensi pemanggilan
 export const sendOrderEmail = sendOrderInvoiceEmail;
 export const sendFittingEmail = sendFittingConfirmationEmail;
+
+/**
+ * Mengirim email notifikasi update pesanan (Nomor Resi Pengiriman atau Konfirmasi Refund Deposit).
+ * Menggunakan kembali SERVICE_ID dan ORDER_TEMPLATE_ID ('template_u20idyj').
+ * @param {object} order Data pesanan
+ * @param {'shipment'|'refund'} updateType Jenis notifikasi update
+ */
+export async function sendOrderUpdateEmail(order, updateType = "shipment") {
+  const email = order?.customer?.email || order?.email || "";
+  if (!email) {
+    return { sent: false, skipped: true, reason: "Email pelanggan tidak diisi." };
+  }
+
+  const orderCode = String(order.id || "").trim();
+  const secretPin = order.secretPin || order.secret_pin || "-";
+  const eventDateLabel = order.eventDate || order.event_date ? fmtDateLong(order.eventDate || order.event_date) : "-";
+  const trackUrl = `${origin}/pesanan`;
+
+  const outbound = order.outboundShipment || order.outbound_shipment || {};
+  const courier = outbound.courier || "Ekspedisi";
+  const trackingNumber = outbound.number || outbound.trackingNumber || "-";
+
+  const deposit = Math.max(0, Number(order.totals?.deposit || 0));
+  const shippingCost = Math.max(
+    0,
+    Number(order.shippingDeduction ?? outbound.shippingCost ?? outbound.shipping_cost ?? 0)
+  );
+  const penalty = Math.max(0, Number(order.depositPenalty ?? order.deposit_penalty ?? 0));
+  const totalDeduction = shippingCost + penalty;
+  const netRefund = Math.max(0, deposit - totalDeduction);
+
+  const fmtRpNum = (n) => Math.round(n).toLocaleString("id-ID");
+
+  let itemsSummary = "";
+  let serviceType = "";
+  let totalAmount = "";
+  let payNow = "";
+  let payLater = "";
+  let subject = "";
+
+  if (updateType === "refund") {
+    const bankLabel = [
+      order.refund?.bank || "",
+      order.refund?.number || "",
+      order.refund?.holder ? `a.n. ${order.refund.holder}` : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+
+    itemsSummary = "Pengembalian (Refund) Deposit Sewa Busana";
+    serviceType = "Refund Deposit Selesai";
+    totalAmount = `Deposit Awal: Rp${fmtRpNum(deposit)} (Potongan Ongkir/Denda: Rp${fmtRpNum(totalDeduction)})`;
+    payNow = `Ditransfer Rp${fmtRpNum(netRefund)}${bankLabel ? ` ke ${bankLabel}` : ""}`;
+    payLater = "Selesai / Lunas";
+    subject = `[AYDATTIRE] Konfirmasi Refund Deposit Pesanan ${orderCode}`;
+  } else {
+    itemsSummary = `Update Pengiriman: ${courier} - Resi ${trackingNumber}`;
+    serviceType = "Resi Pengiriman Keluar";
+    totalAmount = `Deposit Awal: Rp${fmtRpNum(deposit)} | Potongan Ongkir: Rp${fmtRpNum(shippingCost)}`;
+    payNow = `Sisa Refund Deposit: Rp${fmtRpNum(netRefund)}`;
+    payLater = "Dalam Pengiriman ke Pelanggan";
+    subject = `[AYDATTIRE] Nomor Resi Pengiriman Pesanan ${orderCode}`;
+  }
+
+  return sendEmailNotification(
+    {
+      to_email: email,
+      to_name: order.customer?.name || "Pelanggan AYDATTIRE",
+      order_code: orderCode,
+      secret_pin: secretPin,
+      items_summary: itemsSummary,
+      event_date: eventDateLabel,
+      service_type: serviceType,
+      total_amount: totalAmount,
+      pay_now: payNow,
+      pay_later: payLater,
+      track_url: trackUrl,
+      tracking_url: trackUrl,
+      subject,
+    },
+    ORDER_TEMPLATE_ID
+  );
+}
